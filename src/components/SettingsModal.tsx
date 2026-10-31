@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   AlignVerticalJustifyCenter,
   BookmarkPlus,
   Check,
   ChevronDown,
-  Cloud,
   DatabaseZap,
   Eye,
   FileCode2,
@@ -16,7 +14,6 @@ import {
   Palette,
   Quote,
   RefreshCw,
-  RotateCcw,
   Save,
   Smartphone,
   Trash2,
@@ -225,15 +222,10 @@ export const SettingsModal: React.FC = () => {
     (s) => s.startOneClickGoogleLogin
   );
   const pickAndOpenLocalFolder = useScrivStore((s) => s.pickAndOpenLocalFolder);
-  const connectDemoCloudDrive = useScrivStore((s) => s.connectDemoCloudDrive);
   const disconnectGoogleDrive = useScrivStore((s) => s.disconnectGoogleDrive);
   const syncNow = useScrivStore((s) => s.syncNow);
   const clearOfflineCache = useScrivStore((s) => s.clearOfflineCache);
   const setNetworkOnline = useScrivStore((s) => s.setNetworkOnline);
-  const simulateRemoteConflictForDemo = useScrivStore(
-    (s) => s.simulateRemoteConflictForDemo
-  );
-  const resetToMockProject = useScrivStore((s) => s.resetToMockProject);
   const projectName = useScrivStore((s) => s.projectName);
   const rawScrivxXml = useScrivStore((s) => s.rawScrivxXml);
   const rawFiles = useScrivStore((s) => s.rawFiles);
@@ -797,8 +789,8 @@ export const SettingsModal: React.FC = () => {
                         textIndent: `${activeConfig.textIndent}em`,
                       }}
                     >
-                      빛으로 읽는 문장과 손끝으로 넘기는 문장은 기억되는 속도가
-                      다르니까요.
+                      글자의 크기와 줄간격, 문단 여백이 에디터에 실시간으로
+                      반영됩니다.
                     </p>
                     <p
                       style={{
@@ -807,16 +799,16 @@ export const SettingsModal: React.FC = () => {
                         textIndent: `${activeConfig.textIndent}em`,
                       }}
                     >
-                      창밖으로는{' '}
+                      편안한 조판과{' '}
                       <span
                         style={{
                           color: activeConfig.accentColor,
                           fontWeight: 600,
                         }}
                       >
-                        푸른 성운의 잔광
+                        선명한 강조색
                       </span>
-                      이 조용히 번져 가고 있었다.
+                      으로 집필에 집중할 수 있습니다.
                     </p>
                   </div>
                 </div>
@@ -938,20 +930,20 @@ export const SettingsModal: React.FC = () => {
                       </p>
                       <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                         {driveStatus.connected
-                          ? `${
-                              driveStatus.mode === 'oauth'
-                                ? 'Google Drive OAuth 2.0 (PKCE) 연결됨'
-                                : '데모 클라우드 시뮬레이터 연결됨'
-                            } · 대기 중인 변경 ${driveStatus.dirtyCount}건`
+                          ? `Google Drive OAuth 2.0 (PKCE) 연결됨 · 대기 중인 변경 ${driveStatus.dirtyCount}건`
                           : storageKind === 'local'
                             ? '현재 내 기기 로컬 .scriv 직접 저장 모드로 작업 중'
-                            : 'IndexedDB 로컬 전용 오프라인 모드'}
+                            : 'Google 계정을 연결하여 클라우드 .scriv 프로젝트를 불러오세요'}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div
+                  className={`grid grid-cols-1 gap-2 ${
+                    driveStatus.connected ? 'sm:grid-cols-2' : ''
+                  }`}
+                >
                   <button
                     type="button"
                     disabled={isOAuthPending}
@@ -966,7 +958,7 @@ export const SettingsModal: React.FC = () => {
                     </span>
                   </button>
 
-                  {driveStatus.connected ? (
+                  {driveStatus.connected && (
                     <button
                       type="button"
                       onClick={() => {
@@ -979,18 +971,6 @@ export const SettingsModal: React.FC = () => {
                     >
                       <LogOut className="h-3.5 w-3.5" />
                       <span>로그아웃</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void connectDemoCloudDrive();
-                        showTemporarySyncNotice('데모 클라우드에 다시 연결했습니다.');
-                      }}
-                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--selection-bg)] px-3 text-xs font-semibold text-[var(--accent)]"
-                    >
-                      <Cloud className="h-3.5 w-3.5" />
-                      <span>데모 클라우드 연결</span>
                     </button>
                   )}
                 </div>
@@ -1035,7 +1015,7 @@ export const SettingsModal: React.FC = () => {
                 </button>
               </section>
 
-              {/* 2) [지금 즉시 동기화] & [오프라인 캐시 초기화] Buttons */}
+              {/* 3) [지금 즉시 동기화] & [오프라인 캐시 초기화] Buttons */}
               <section className="space-y-2.5">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   동기화 및 로컬 캐시 제어
@@ -1076,14 +1056,14 @@ export const SettingsModal: React.FC = () => {
 
               <div className="h-px bg-[var(--divider)]" />
 
-              {/* Collapsible Verification & Diagnostic Tools */}
+              {/* Collapsible Raw Scrivener (.scrivx / RTF) & Offline Diagnostic Tools */}
               <section className="space-y-2.5">
                 <button
                   type="button"
                   onClick={() => setShowDevTools((v) => !v)}
                   className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
-                  <span>오프라인 · Sync Guard 충돌 시뮬레이션 및 원문 검증 도구</span>
+                  <span>네트워크 오프라인 전환 및 Scrivener 원문 검증 도구</span>
                   <ChevronDown
                     className={`h-4 w-4 transition-transform ${
                       showDevTools ? 'rotate-180' : ''
@@ -1093,43 +1073,23 @@ export const SettingsModal: React.FC = () => {
 
                 {showDevTools && (
                   <div className="space-y-3 rounded-xl border border-[var(--divider)] bg-black/[0.02] p-3.5 dark:bg-white/[0.03]">
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <button
-                        type="button"
-                        onClick={() => setNetworkOnline(!driveStatus.isOnline)}
-                        className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-editor)] px-3 text-xs font-medium text-[var(--text-primary)] ring-1 ring-[var(--divider)] hover:bg-black/[0.03]"
-                      >
-                        {driveStatus.isOnline ? (
-                          <>
-                            <WifiOff className="h-3.5 w-3.5 text-amber-500" />
-                            <span>오프라인 상태 전환</span>
-                          </>
-                        ) : (
-                          <>
-                            <Wifi className="h-3.5 w-3.5 text-emerald-500" />
-                            <span>온라인 복구 (대기열 전송)</span>
-                          </>
-                        )}
-                      </button>
-
-                      {driveStatus.mode === 'demo' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const title = simulateRemoteConflictForDemo('sheet');
-                            if (title) {
-                              showTemporarySyncNotice(
-                                `'${title}'의 클라우드 수정 시간을 갱신했습니다. 본문을 수정하면 3초 뒤 [동기화 충돌 감지] 모달이 열립니다.`
-                              );
-                            }
-                          }}
-                          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-amber-500/10 px-3 text-xs font-medium text-amber-700 ring-1 ring-amber-500/30 hover:bg-amber-500/15 dark:text-amber-300"
-                        >
-                          <AlertTriangle className="h-3.5 w-3.5" />
-                          <span>원격 PC 수정 시뮬레이션</span>
-                        </button>
+                    <button
+                      type="button"
+                      onClick={() => setNetworkOnline(!driveStatus.isOnline)}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-editor)] px-3 text-xs font-medium text-[var(--text-primary)] ring-1 ring-[var(--divider)] hover:bg-black/[0.03]"
+                    >
+                      {driveStatus.isOnline ? (
+                        <>
+                          <WifiOff className="h-3.5 w-3.5 text-amber-500" />
+                          <span>오프라인 상태 전환</span>
+                        </>
+                      ) : (
+                        <>
+                          <Wifi className="h-3.5 w-3.5 text-emerald-500" />
+                          <span>온라인 복구 (대기열 전송)</span>
+                        </>
                       )}
-                    </div>
+                    </button>
 
                     <button
                       type="button"
@@ -1177,18 +1137,6 @@ export const SettingsModal: React.FC = () => {
                         </pre>
                       </div>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void resetToMockProject();
-                        setSettingsOpen(false);
-                      }}
-                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-black/[0.04] text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-black/[0.08] dark:bg-white/[0.06]"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>기본 더미 Scrivener 프로젝트로 초기화</span>
-                    </button>
                   </div>
                 )}
               </section>

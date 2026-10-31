@@ -12,6 +12,7 @@ import {
   encodePlainTextToRtf,
   parseScrivx,
 } from '../scrivener';
+import { resolvePlatformFetch } from './googleAuth';
 
 export const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
@@ -64,22 +65,25 @@ export function formatBackupTimestamp(date: Date = new Date()): string {
  */
 export class GoogleDriveApiClient {
   private readonly getAccessToken: () => Promise<string>;
-  private readonly fetchImpl: typeof fetch;
+  private readonly customFetchImpl?: typeof fetch;
 
   constructor(options: GoogleDriveApiClientOptions) {
     this.getAccessToken = options.getAccessToken;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.customFetchImpl = options.fetchImpl;
   }
 
   private async authorizedFetch(
     url: string,
     init: RequestInit = {}
   ): Promise<Response> {
-    const token = await this.getAccessToken();
+    const [token, effectiveFetch] = await Promise.all([
+      this.getAccessToken(),
+      resolvePlatformFetch(this.customFetchImpl),
+    ]);
     const headers = new Headers(init.headers ?? {});
     headers.set('Authorization', `Bearer ${token}`);
 
-    const response = await this.fetchImpl(url, {
+    const response = await effectiveFetch(url, {
       ...init,
       headers,
     });

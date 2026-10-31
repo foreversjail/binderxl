@@ -100,21 +100,26 @@ jobs:
           npm ci
           npm test
 
-      - name: 9. Initialize Tauri Android Project & Patch AndroidManifest.xml
+      - name: 9. Initialize Tauri Android Project, Apply App Icon & Patch AndroidManifest.xml
         run: |
           if [ ! -d "src-tauri/gen/android" ]; then
             npx tauri android init --ci --skip-targets-install
           fi
+          npx tauri icon src/assets/icon.png --fit contain
           node scripts/patch-android-manifest.mjs
 
       - name: 10. Build Tauri Android Release APK (ARM64)
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_GOOGLE_OAUTH_REDIRECT_URI: scrivulysses://oauth/callback
         run: |
-          # If GitHub Secret VITE_GOOGLE_CLIENT_ID is not set, fall back to repository .env value
+          # If GitHub Secrets are not set, fall back to repository .env values
           if [ -z "$VITE_GOOGLE_CLIENT_ID" ]; then
             unset VITE_GOOGLE_CLIENT_ID
+          fi
+          if [ -z "$VITE_GOOGLE_CLIENT_SECRET" ]; then
+            unset VITE_GOOGLE_CLIENT_SECRET
           fi
           npx tauri android build --apk --target aarch64 --ci
 

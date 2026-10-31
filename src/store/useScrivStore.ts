@@ -16,9 +16,11 @@ import {
   SyncItemRecord,
 } from '../types/scrivener';
 import {
+  EMPTY_BINDER,
+  EMPTY_PROJECT_NAME,
+  EMPTY_SCRIVX_XML,
   hydrateBundleFromScrivenerFiles,
   INITIAL_MOCK_BINDER,
-  INITIAL_MOCK_DOCUMENTS,
   INITIAL_MOCK_RAW_FILES,
   INITIAL_MOCK_SCRIVX_XML,
   MOCK_PROJECT_NAME,
@@ -92,6 +94,7 @@ const DEFAULT_SETTINGS: EditorSettings = {
   counterMode: 'chars',
 };
 
+const DEFAULT_DRAFT_ID = EMPTY_BINDER[0].uuid;
 const INITIAL_DRAFT_ID = INITIAL_MOCK_BINDER[0].uuid;
 const INITIAL_SHEET_ID = 'B1000000-0000-4000-8000-000000000101';
 export const SYNC_DEBOUNCE_MS = 3000;
@@ -102,7 +105,6 @@ let customLocalProviderOverride: LocalFileSystemStorageProvider | null = null;
 let defaultLocalProviderInstance: LocalFileSystemStorageProvider | null = null;
 let pendingLocalIoChain: Promise<void> = Promise.resolve();
 let isSyncInFlight = false;
-const LAUNCHER_ONBOARDING_KEY = 'scrivapp-launcher-welcomed-v1';
 
 export function setCustomDriveClientForTesting(
   client: GoogleDriveApiClient | null
@@ -364,28 +366,26 @@ interface ScrivStoreState {
   toggleDriveConnectionDemo: () => void;
 }
 
-const initialDemo = buildDefaultDemoMapping();
-
 export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   isHydrated: false,
-  projectName: MOCK_PROJECT_NAME,
+  projectName: EMPTY_PROJECT_NAME,
   storageKind: 'gdrive',
   localProjectRoot: null,
   recentLocalProjects: loadRecentLocalProjects(),
   isOAuthPending: false,
   driveStatus: {
-    connected: true,
+    connected: false,
     isOnline: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
-    mode: 'demo',
-    email: 'writer.ulysses@gmail.com',
-    syncState: 'synced',
+    mode: 'oauth',
+    email: null,
+    syncState: 'offline',
     dirtyCount: 0,
-    lastSyncedAt: new Date().toISOString(),
+    lastSyncedAt: null,
     errorMessage: null,
   },
 
-  driveMapping: initialDemo.mapping,
-  syncItems: initialDemo.syncItems,
+  driveMapping: null,
+  syncItems: {},
   activeConflict: null,
   lastBackupScrivxName: null,
   isProjectExplorerOpen: false,
@@ -393,16 +393,13 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   isLoadingDriveProjects: false,
   oauthClientId: loadSavedGoogleClientId(),
 
-  rawScrivxXml: INITIAL_MOCK_SCRIVX_XML,
-  rawFiles: INITIAL_MOCK_RAW_FILES,
-  binder: INITIAL_MOCK_BINDER,
-  documents: INITIAL_MOCK_DOCUMENTS,
-  expandedFolderIds: [
-    INITIAL_MOCK_BINDER[0].uuid,
-    INITIAL_MOCK_BINDER[1].uuid,
-  ],
-  selectedFolderId: INITIAL_DRAFT_ID,
-  selectedSheetId: INITIAL_SHEET_ID,
+  rawScrivxXml: EMPTY_SCRIVX_XML,
+  rawFiles: {},
+  binder: EMPTY_BINDER,
+  documents: {},
+  expandedFolderIds: [EMPTY_BINDER[0].uuid, EMPTY_BINDER[1].uuid],
+  selectedFolderId: DEFAULT_DRAFT_ID,
+  selectedSheetId: null,
 
   activeMobilePane: 'library',
   desktopLayout: 'three-pane',
@@ -454,7 +451,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       loadSavedSettings(),
     ]);
 
-    const savedAuth = loadGoogleAuthSession();
+    const rawSavedAuth = loadGoogleAuthSession();
+    if (rawSavedAuth?.mode === 'demo') {
+      clearGoogleAuthSession();
+    }
+    const savedAuth = rawSavedAuth?.mode === 'oauth' ? rawSavedAuth : null;
     const recents = loadRecentLocalProjects();
     const isOnline =
       typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
@@ -470,19 +471,32 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       });
     }
 
+    // Purge any legacy cached dummy/demo project from previous runs
+    const isLegacyDemoProject = Boolean(
+      cachedProject &&
+        (cachedProject.projectName === MOCK_PROJECT_NAME ||
+          cachedProject.driveMapping?.projectFolderId?.startsWith('demo-proj-'))
+    );
+    if (isLegacyDemoProject) {
+      await clearCachedProject('project:demo-proj-voyage');
+      await clearCachedProject('project:demo-proj-starlight');
+    }
+    const validCachedProject = isLegacyDemoProject ? undefined : cachedProject;
+
     let hydratedState: Partial<ScrivStoreState> = {};
 
-    if (cachedProject) {
+    if (validCachedProject) {
       const projectKey =
-        cachedProject.storageKind === 'local' && cachedProject.localProjectRoot
-          ? `local:${cachedProject.localProjectRoot}`
-          : cachedProject.driveMapping?.projectFolderId
-            ? `project:${cachedProject.driveMapping.projectFolderId}`
-            : 'active-mock-project';
+        validCachedProject.storageKind === 'local' &&
+        validCachedProject.localProjectRoot
+          ? `local:${validCachedProject.localProjectRoot}`
+          : validCachedProject.driveMapping?.projectFolderId
+            ? `project:${validCachedProject.driveMapping.projectFolderId}`
+            : 'active-local-workspace';
       const queuedDirty = await loadDirtySyncQueueFromDb(projectKey);
 
       const mergedSyncItems: Record<string, SyncItemRecord> = {
-        ...(cachedProject.syncItems ?? initialDemo.syncItems),
+        ...(validCachedProject.syncItems ?? {}),
       };
       for (const qItem of queuedDirty) {
         mergedSyncItems[qItem.key] = {
@@ -497,111 +511,109 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         };
       }
 
-      if (cachedProject.rawScrivxXml && cachedProject.rawFiles) {
+      if (validCachedProject.rawScrivxXml && validCachedProject.rawFiles) {
         const parsed = hydrateBundleFromScrivenerFiles(
-          cachedProject.rawScrivxXml,
-          cachedProject.rawFiles
+          validCachedProject.rawScrivxXml,
+          validCachedProject.rawFiles
         );
         hydratedState = {
-          projectName: cachedProject.projectName,
-          storageKind: cachedProject.storageKind ?? 'gdrive',
-          localProjectRoot: cachedProject.localProjectRoot ?? null,
-          rawScrivxXml: cachedProject.rawScrivxXml,
-          rawFiles: cachedProject.rawFiles,
+          projectName: validCachedProject.projectName,
+          storageKind: validCachedProject.storageKind ?? 'gdrive',
+          localProjectRoot: validCachedProject.localProjectRoot ?? null,
+          rawScrivxXml: validCachedProject.rawScrivxXml,
+          rawFiles: validCachedProject.rawFiles,
           binder: parsed.binder,
           documents: parsed.documents,
           driveMapping:
-            cachedProject.storageKind === 'local'
+            validCachedProject.storageKind === 'local'
               ? null
-              : cachedProject.driveMapping ?? initialDemo.mapping,
+              : validCachedProject.driveMapping ?? null,
           syncItems: mergedSyncItems,
           selectedFolderId:
-            findItemByUuid(parsed.binder, cachedProject.selectedFolderId)
-              ?.uuid ?? parsed.binder[0].uuid,
+            findItemByUuid(parsed.binder, validCachedProject.selectedFolderId)
+              ?.uuid ??
+            parsed.binder[0]?.uuid ??
+            DEFAULT_DRAFT_ID,
           selectedSheetId:
-            cachedProject.selectedSheetId &&
-            findItemByUuid(parsed.binder, cachedProject.selectedSheetId)
-              ? cachedProject.selectedSheetId
+            validCachedProject.selectedSheetId &&
+            findItemByUuid(parsed.binder, validCachedProject.selectedSheetId)
+              ? validCachedProject.selectedSheetId
               : null,
-          expandedFolderIds: cachedProject.expandedFolderIds,
+          expandedFolderIds: validCachedProject.expandedFolderIds,
         };
       } else {
         hydratedState = {
-          projectName: cachedProject.projectName,
-          storageKind: cachedProject.storageKind ?? 'gdrive',
-          localProjectRoot: cachedProject.localProjectRoot ?? null,
-          binder: cachedProject.binder,
-          documents: cachedProject.documents,
+          projectName: validCachedProject.projectName,
+          storageKind: validCachedProject.storageKind ?? 'gdrive',
+          localProjectRoot: validCachedProject.localProjectRoot ?? null,
+          binder: validCachedProject.binder,
+          documents: validCachedProject.documents,
           driveMapping:
-            cachedProject.storageKind === 'local'
+            validCachedProject.storageKind === 'local'
               ? null
-              : cachedProject.driveMapping ?? initialDemo.mapping,
+              : validCachedProject.driveMapping ?? null,
           syncItems: mergedSyncItems,
           selectedFolderId:
-            findItemByUuid(cachedProject.binder, cachedProject.selectedFolderId)
-              ?.uuid ?? cachedProject.binder[0].uuid,
+            findItemByUuid(
+              validCachedProject.binder,
+              validCachedProject.selectedFolderId
+            )?.uuid ??
+            validCachedProject.binder[0]?.uuid ??
+            DEFAULT_DRAFT_ID,
           selectedSheetId:
-            cachedProject.selectedSheetId &&
-            findItemByUuid(cachedProject.binder, cachedProject.selectedSheetId)
-              ? cachedProject.selectedSheetId
+            validCachedProject.selectedSheetId &&
+            findItemByUuid(
+              validCachedProject.binder,
+              validCachedProject.selectedSheetId
+            )
+              ? validCachedProject.selectedSheetId
               : null,
-          expandedFolderIds: cachedProject.expandedFolderIds,
+          expandedFolderIds: validCachedProject.expandedFolderIds,
         };
       }
+    } else {
+      hydratedState = {
+        projectName: EMPTY_PROJECT_NAME,
+        storageKind: 'gdrive',
+        localProjectRoot: null,
+        rawScrivxXml: EMPTY_SCRIVX_XML,
+        rawFiles: {},
+        binder: EMPTY_BINDER,
+        documents: {},
+        driveMapping: null,
+        syncItems: {},
+        selectedFolderId: DEFAULT_DRAFT_ID,
+        selectedSheetId: null,
+        expandedFolderIds: [EMPTY_BINDER[0].uuid, EMPTY_BINDER[1].uuid],
+        isProjectExplorerOpen: true,
+      };
     }
 
-    const nextSyncItems = hydratedState.syncItems ?? get().syncItems;
+    const nextSyncItems = hydratedState.syncItems ?? {};
     const effectiveStorageKind = hydratedState.storageKind ?? 'gdrive';
     const dirtyCount =
       effectiveStorageKind === 'local' ? 0 : countDirtyItems(nextSyncItems);
 
+    const isOAuthConnected = Boolean(savedAuth && savedAuth.mode === 'oauth');
     const driveMode: GoogleDriveAccountStatus['mode'] =
-      effectiveStorageKind === 'local'
-        ? 'local'
-        : savedAuth?.mode === 'oauth'
-          ? 'oauth'
-          : savedAuth?.mode === 'demo'
-            ? 'demo'
-            : 'demo';
-
-    let showInitialLauncher = false;
-    try {
-      if (
-        typeof window !== 'undefined' &&
-        window.localStorage &&
-        !cachedProject &&
-        !savedAuth &&
-        recents.length === 0 &&
-        !window.localStorage.getItem(LAUNCHER_ONBOARDING_KEY)
-      ) {
-        window.localStorage.setItem(LAUNCHER_ONBOARDING_KEY, '1');
-        showInitialLauncher = true;
-      }
-    } catch {
-      // ignore storage errors
-    }
+      effectiveStorageKind === 'local' ? 'local' : 'oauth';
 
     set({
       isHydrated: true,
       oauthClientId: loadSavedGoogleClientId(),
       recentLocalProjects: recents,
-      ...(showInitialLauncher ? { isProjectExplorerOpen: true } : {}),
       ...hydratedState,
       driveStatus: {
         ...get().driveStatus,
-        connected: effectiveStorageKind === 'local' ? Boolean(savedAuth) : true,
+        connected: isOAuthConnected,
         isOnline,
         mode: driveMode,
-        email:
-          savedAuth?.email ??
-          (effectiveStorageKind === 'local'
-            ? null
-            : 'writer.ulysses@gmail.com'),
+        email: isOAuthConnected ? savedAuth?.email ?? null : null,
         dirtyCount,
         syncState:
           effectiveStorageKind === 'local'
             ? 'synced'
-            : !isOnline
+            : !isOAuthConnected || !isOnline
               ? 'offline'
               : dirtyCount > 0
                 ? 'pending'
@@ -614,37 +626,55 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         : {}),
     });
 
-    if (effectiveStorageKind === 'gdrive' && isOnline && dirtyCount > 0) {
+    if (isOAuthConnected && isOnline) {
+      void get().refreshDriveProjectList();
+    }
+
+    if (
+      effectiveStorageKind === 'gdrive' &&
+      isOAuthConnected &&
+      isOnline &&
+      dirtyCount > 0
+    ) {
       void get().flushSyncQueue();
     }
   },
 
   persistSnapshot: (options = {}) => {
     const state = get();
+    const hasRealProjectOrContent = Boolean(
+      (state.storageKind === 'local' && state.localProjectRoot) ||
+        state.driveMapping ||
+        Object.keys(state.documents).length > 0 ||
+        state.binder.length > 3
+    );
+
     const projectKey =
       state.storageKind === 'local' && state.localProjectRoot
         ? `local:${state.localProjectRoot}`
         : state.driveMapping?.projectFolderId
           ? `project:${state.driveMapping.projectFolderId}`
-          : 'active-mock-project';
+          : 'active-local-workspace';
 
-    void saveCachedProject(
-      {
-        projectName: state.projectName,
-        storageKind: state.storageKind,
-        localProjectRoot: state.localProjectRoot,
-        rawScrivxXml: state.rawScrivxXml,
-        rawFiles: state.rawFiles,
-        binder: state.binder,
-        documents: state.documents,
-        selectedFolderId: state.selectedFolderId,
-        selectedSheetId: state.selectedSheetId,
-        expandedFolderIds: state.expandedFolderIds,
-        driveMapping: state.driveMapping,
-        syncItems: state.syncItems,
-      },
-      projectKey
-    );
+    if (hasRealProjectOrContent) {
+      void saveCachedProject(
+        {
+          projectName: state.projectName,
+          storageKind: state.storageKind,
+          localProjectRoot: state.localProjectRoot,
+          rawScrivxXml: state.rawScrivxXml,
+          rawFiles: state.rawFiles,
+          binder: state.binder,
+          documents: state.documents,
+          selectedFolderId: state.selectedFolderId,
+          selectedSheetId: state.selectedSheetId,
+          expandedFolderIds: state.expandedFolderIds,
+          driveMapping: state.driveMapping,
+          syncItems: state.syncItems,
+        },
+        projectKey
+      );
+    }
 
     if (state.storageKind === 'local') {
       set((s) => ({
@@ -658,7 +688,9 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       return;
     }
 
-    void syncQueueRecordsToDb(projectKey, state.syncItems);
+    if (hasRealProjectOrContent) {
+      void syncQueueRecordsToDb(projectKey, state.syncItems);
+    }
 
     const dirtyCount = countDirtyItems(state.syncItems);
     const canSyncOnline =
@@ -739,12 +771,20 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }
     await pendingLocalIoChain;
     const state = get();
+    const hasRealProjectOrContent = Boolean(
+      (state.storageKind === 'local' && state.localProjectRoot) ||
+        state.driveMapping ||
+        Object.keys(state.documents).length > 0 ||
+        state.binder.length > 3
+    );
+    if (!hasRealProjectOrContent) return;
+
     const projectKey =
       state.storageKind === 'local' && state.localProjectRoot
         ? `local:${state.localProjectRoot}`
         : state.driveMapping?.projectFolderId
           ? `project:${state.driveMapping.projectFolderId}`
-          : 'active-mock-project';
+          : 'active-local-workspace';
 
     await flushProjectAndQueueImmediate(
       {
@@ -1075,10 +1115,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }
     clearGoogleAuthSession();
     set((state) => ({
+      availableDriveProjects: [],
       driveStatus: {
         ...state.driveStatus,
         connected: false,
-        mode: 'local',
+        mode: state.storageKind === 'local' ? 'local' : 'oauth',
         email: null,
         syncState: 'offline',
         errorMessage: null,
@@ -1512,10 +1553,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }
 
     // Option 1 (Recommended): [안전하게 새 파일로 분리 저장 (권장)]
-    // Preserves 100% of BOTH the PC cloud manuscript AND the mobile manuscript by:
-    // - Pulling the latest PC cloud content into the original item
-    // - Creating a new BinderItem `"원래제목 (모바일 사본_날짜)"` (new UUID) at the exact same binder location
-    //   containing the mobile manuscript, then syncing it (with .scrivx rolling backup)!
     set((s) => ({
       driveStatus: { ...s.driveStatus, syncState: 'syncing' },
     }));
@@ -2132,7 +2169,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       (uuid === state.selectedFolderId &&
         !isInsideTrash(state.binder, state.selectedFolderId))
     ) {
-      nextSelectedFolderId = nextBinder[0]?.uuid ?? INITIAL_DRAFT_ID;
+      nextSelectedFolderId = nextBinder[0]?.uuid ?? DEFAULT_DRAFT_ID;
     }
 
     let nextSelectedSheetId = state.selectedSheetId;

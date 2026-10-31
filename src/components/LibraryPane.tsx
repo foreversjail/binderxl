@@ -186,6 +186,7 @@ export const LibraryPane: React.FC = () => {
   const projectName = useScrivStore((s) => s.projectName);
   const storageKind = useScrivStore((s) => s.storageKind);
   const localProjectRoot = useScrivStore((s) => s.localProjectRoot);
+  const driveMapping = useScrivStore((s) => s.driveMapping);
   const recentLocalProjects = useScrivStore((s) => s.recentLocalProjects);
   const driveStatus = useScrivStore((s) => s.driveStatus);
   const binder = useScrivStore((s) => s.binder);
@@ -286,6 +287,14 @@ export const LibraryPane: React.FC = () => {
                   {driveStatus.email ?? 'Google Drive 연결됨'}
                 </span>
               </>
+            ) : !driveStatus.connected && !driveMapping ? (
+              <>
+                <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-zinc-400" />
+                <GoogleDriveLogoIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                <span className="truncate">
+                  Google Drive 미연결 · 프로젝트 열기
+                </span>
+              </>
             ) : (
               <>
                 <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-amber-500" />
@@ -348,7 +357,7 @@ export const LibraryPane: React.FC = () => {
                 <p className="px-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
                   클라우드(Google Drive) 프로젝트
                 </p>
-                {driveStatus.mode === 'oauth' && driveStatus.connected ? (
+                {driveStatus.connected ? (
                   <button
                     type="button"
                     onClick={() => setProjectExplorerOpen(true)}

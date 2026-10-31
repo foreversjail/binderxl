@@ -16,7 +16,7 @@ import { GoogleDriveLogoIcon } from './LibraryPane';
 /**
  * Step 7 Section 3 & Section 5: Commercial Two-Card Project Launcher & Switcher Modal
  * Presents two intuitive large cards on first launch or project switch:
- *  1) [Google Drive 연결하기] — One-click built-in PKCE + Deep Link OAuth & cloud `.scriv` list
+ *  1) [Google Drive 연결하기] — One-click built-in PKCE + Deep Link / Loopback OAuth & cloud `.scriv` list
  *  2) [기기 내부의 .scriv 폴더 열기] — Direct local storage `.scriv` folder picker & recent local projects
  */
 export const DriveProjectExplorerModal: React.FC = () => {
@@ -36,7 +36,6 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const startOneClickGoogleLogin = useScrivStore(
     (s) => s.startOneClickGoogleLogin
   );
-  const connectDemoCloudDrive = useScrivStore((s) => s.connectDemoCloudDrive);
   const disconnectGoogleDrive = useScrivStore((s) => s.disconnectGoogleDrive);
   const refreshDriveProjectList = useScrivStore(
     (s) => s.refreshDriveProjectList
@@ -65,6 +64,11 @@ export const DriveProjectExplorerModal: React.FC = () => {
           : 'Google OAuth 로그인 창을 열지 못했습니다.'
       );
     }
+  };
+
+  const handleCancelOAuthPending = () => {
+    setActionError(null);
+    useScrivStore.setState({ isOAuthPending: false });
   };
 
   const handleSelectCloudProject = async (folder: {
@@ -119,6 +123,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const mappedUuidCount = driveMapping
     ? Object.keys(driveMapping.dataFoldersByUuid).length
     : 0;
+  const visibleError = actionError || driveStatus.errorMessage;
 
   return (
     <div
@@ -158,9 +163,9 @@ export const DriveProjectExplorerModal: React.FC = () => {
 
         {/* Scrollable Body: Two Intuitive Large Cards (Step 7 Section 5) */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
-          {actionError && (
-            <div className="rounded-xl bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-600 dark:text-rose-400">
-              {actionError}
+          {visibleError && (
+            <div className="rounded-xl bg-rose-500/10 px-4 py-3 text-xs font-medium leading-relaxed text-rose-600 dark:text-rose-400">
+              {visibleError}
             </div>
           )}
 
@@ -171,7 +176,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
             <section
               data-testid="launcher-card-gdrive"
               className={`flex flex-col justify-between rounded-2xl border p-5 transition-all ${
-                storageKind === 'gdrive'
+                storageKind === 'gdrive' && (driveStatus.connected || driveMapping)
                   ? 'border-[var(--accent)]/60 bg-[var(--surface-library)] shadow-sm'
                   : 'border-[var(--divider)] bg-[var(--surface-library)]/70'
               }`}
@@ -192,7 +197,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       </p>
                     </div>
                   </div>
-                  {storageKind === 'gdrive' && (
+                  {storageKind === 'gdrive' && driveStatus.connected && (
                     <span className="shrink-0 rounded-full bg-[var(--selection-bg)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
                       클라우드 활성
                     </span>
@@ -209,11 +214,9 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           : 'Google 계정 미연결'}
                       </p>
                       <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">
-                        {driveStatus.connected && driveStatus.mode === 'oauth'
+                        {driveStatus.connected
                           ? 'OAuth 2.0 PKCE + 자동 토큰 갱신(Silent Refresh) 활성'
-                          : driveStatus.connected && driveStatus.mode === 'demo'
-                            ? '데모 클라우드 시뮬레이터 모드'
-                            : '시스템 기본 브라우저로 안전하게 로그인합니다'}
+                          : '시스템 기본 브라우저로 안전하게 로그인합니다'}
                       </p>
                     </div>
 
@@ -245,13 +248,13 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     </span>
                   </button>
 
-                  {!driveStatus.connected && (
+                  {isOAuthPending && (
                     <button
                       type="button"
-                      onClick={() => void connectDemoCloudDrive()}
-                      className="flex min-h-[38px] w-full items-center justify-center rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+                      onClick={handleCancelOAuthPending}
+                      className="flex min-h-[34px] w-full items-center justify-center rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
                     >
-                      오프라인 데모 클라우드로 둘러보기
+                      브라우저 창을 닫으셨나요? 승인 대기 취소
                     </button>
                   )}
                 </div>

@@ -7,6 +7,7 @@ import { DriveProjectExplorerModal } from '../../../components/DriveProjectExplo
 import { LibraryPane } from '../../../components/LibraryPane';
 import { SettingsModal } from '../../../components/SettingsModal';
 import {
+  EMPTY_PROJECT_NAME,
   INITIAL_MOCK_RAW_FILES,
   INITIAL_MOCK_SCRIVX_XML,
 } from '../../../data/mockScrivenerProject';
@@ -29,6 +30,7 @@ import {
   LocalFileSystemStorageProvider,
   normalizePickedAndroidPath,
 } from '../../storage';
+import { clearAllOfflineCachesFromDb } from '../../db';
 import { decodeRtfToPlainText } from '../rtfCodec';
 import {
   setCustomLocalStorageProviderForTesting,
@@ -365,6 +367,32 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
   });
 
   describe('4. Two-Card Commercial Launcher UI, Sidebar Storage Icon Badge & Tauri v2 Deep-Link/Dialog Config', () => {
+    it('hydrates with zero dummy documents, disconnected Google Drive status, and no demo simulator buttons', async () => {
+      await clearAllOfflineCachesFromDb();
+      saveGoogleAuthSession({
+        mode: 'demo',
+        accessToken: 'demo-access-token',
+        refreshToken: 'demo-refresh-token',
+        expiresAt: Date.now() + 3600_000,
+        scope: 'https://www.googleapis.com/auth/drive',
+        email: 'writer.ulysses@gmail.com',
+      });
+
+      await useScrivStore.getState().hydrateFromStorage();
+      const state = useScrivStore.getState();
+
+      expect(state.projectName).toBe(EMPTY_PROJECT_NAME);
+      expect(Object.keys(state.documents)).toHaveLength(0);
+      expect(state.binder.every((folder) => folder.children.length === 0)).toBe(
+        true
+      );
+      expect(state.selectedSheetId).toBeNull();
+      expect(state.driveMapping).toBeNull();
+      expect(state.driveStatus.connected).toBe(false);
+      expect(state.driveStatus.email).toBeNull();
+      expect(state.isProjectExplorerOpen).toBe(true);
+    });
+
     it('renders the two intuitive launcher cards ([Google Drive 연결하기] & [기기 내부의 .scriv 폴더 열기]), removes manual Client ID inputs, and switches sidebar icon badges', async () => {
       const disk = new InMemoryLocalFsBackend();
       const localPath = 'D:/Writing/MyLocalBook.scriv';
@@ -409,10 +437,16 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       expect(localCard?.textContent).toContain('기기 내부의 .scriv 폴더 열기');
       expect(localCard?.textContent).toContain('+ 기기에서 .scriv 폴더 열기');
 
-      // Ensure developer-only manual Client ID / manual token inputs are completely removed
+      // Ensure developer-only manual Client ID / manual token / demo simulator buttons are removed
       expect(container.textContent).not.toContain('Google OAuth Client ID 설정');
       expect(container.textContent).not.toContain(
         'apps.googleusercontent.com'
+      );
+      expect(container.textContent).not.toContain(
+        '오프라인 데모 클라우드로 둘러보기'
+      );
+      expect(container.textContent).not.toContain(
+        '기본 더미 Scrivener 프로젝트로 초기화'
       );
 
       // Verify LibraryPane badge starts as `gdrive` and switches to `local` when local folder opens

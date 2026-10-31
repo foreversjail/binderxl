@@ -11,12 +11,44 @@ export interface RawScrivenerDocFiles {
   notesRtf: string;
 }
 
+export const EMPTY_PROJECT_NAME = '열린 프로젝트 없음';
+
+/**
+ * Clean empty Scrivener 3 (.scrivx) XML template containing ONLY the three
+ * standard system root folders (Draft, Research, Trash) with zero dummy items.
+ */
+export const EMPTY_SCRIVX_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<ScrivenerProject Identifier="00000000-0000-4000-8000-000000000000" Version="2.0" Creator="SCRWIN-3.1.5.1" Device="ScrivApp" Modified="2026-11-01 00:00:00 +0900" ModID="00000000-0000-4000-8000-000000000001">
+    <Binder>
+        <BinderItem UUID="A1000000-0000-4000-8000-000000000001" Type="DraftFolder" Created="2026-11-01 00:00:00 +0900" Modified="2026-11-01 00:00:00 +0900">
+            <Title>원고 (Draft)</Title>
+            <MetaData>
+                <IncludeInCompile>Yes</IncludeInCompile>
+            </MetaData>
+        </BinderItem>
+        <BinderItem UUID="A2000000-0000-4000-8000-000000000002" Type="ResearchFolder" Created="2026-11-01 00:00:00 +0900" Modified="2026-11-01 00:00:00 +0900">
+            <Title>자료 (Research)</Title>
+            <MetaData>
+                <IncludeInCompile>No</IncludeInCompile>
+            </MetaData>
+        </BinderItem>
+        <BinderItem UUID="A3000000-0000-4000-8000-000000000003" Type="TrashFolder" Created="2026-11-01 00:00:00 +0900" Modified="2026-11-01 00:00:00 +0900">
+            <Title>휴지통 (Trash)</Title>
+            <MetaData>
+                <IncludeInCompile>No</IncludeInCompile>
+            </MetaData>
+        </BinderItem>
+    </Binder>
+</ScrivenerProject>`;
+
+export const EMPTY_BINDER: BinderItem[] = parseScrivx(EMPTY_SCRIVX_XML);
+
 export const MOCK_PROJECT_NAME = '우주 끝의 서점.scriv';
 
 /**
  * Authentic Windows Scrivener 3 (.scrivx) XML sample including internal
  * <CompileSettings>, <ProjectTargets>, <Collections>, <LabelSettings>, and <StatusSettings>
- * to verify non-destructive XML parsing and serialization.
+ * to verify non-destructive XML parsing and serialization in automated tests.
  */
 export const INITIAL_MOCK_SCRIVX_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <ScrivenerProject Identifier="9E7F2A10-4D3C-4E12-9B01-88F21A900001" Version="2.0" Creator="SCRWIN-3.1.5.1" Device="Windows-PC" Modified="2026-11-01 02:00:00 +0900" ModID="C4D8E112-9901-4A7B-8122-55412099A1B2">

@@ -8,6 +8,7 @@ import {
   CloudOff,
   Eye,
   FilePlus2,
+  FolderSearch,
   PanelLeft,
   Pin,
   Quote,
@@ -43,6 +44,8 @@ export const EditorPane: React.FC = () => {
   const selectedFolderId = useScrivStore((s) => s.selectedFolderId);
   const selectedSheetId = useScrivStore((s) => s.selectedSheetId);
   const storageKind = useScrivStore((s) => s.storageKind);
+  const localProjectRoot = useScrivStore((s) => s.localProjectRoot);
+  const driveMapping = useScrivStore((s) => s.driveMapping);
   const driveStatus = useScrivStore((s) => s.driveStatus);
   const settings = useScrivStore((s) => s.settings);
   const flushSyncQueue = useScrivStore((s) => s.flushSyncQueue);
@@ -67,6 +70,7 @@ export const EditorPane: React.FC = () => {
   const toggleInspector = useScrivStore((s) => s.toggleInspector);
   const setInspectorOpen = useScrivStore((s) => s.setInspectorOpen);
   const setSettingsOpen = useScrivStore((s) => s.setSettingsOpen);
+  const setProjectExplorerOpen = useScrivStore((s) => s.setProjectExplorerOpen);
 
   const setMobilePane = useScrivStore((s) => s.setMobilePane);
   const toggleSidebarFromEditor = useScrivStore(
@@ -92,6 +96,9 @@ export const EditorPane: React.FC = () => {
 
   const activeSheet = findItemByUuid(binder, selectedSheetId);
   const activeDoc = selectedSheetId ? documents[selectedSheetId] : undefined;
+  const hasOpenProject = Boolean(
+    driveMapping || (storageKind === 'local' && localProjectRoot)
+  );
 
   const layoutMeasureKey = `${activeConfig.fontId}|${activeConfig.fontSize}|${activeConfig.lineHeight}|${activeConfig.paragraphSpacing}|${activeConfig.textIndent}|${activeConfig.editorPaddingX}`;
 
@@ -323,6 +330,9 @@ export const EditorPane: React.FC = () => {
     }
     if (driveStatus.syncState === 'conflict') {
       return '동기화 충돌 감지됨 · 보호 모달에서 해결 방식을 선택하세요';
+    }
+    if (!driveStatus.connected && !driveMapping) {
+      return '열린 클라우드 프로젝트 없음 · 프로젝트를 열어 작업을 시작하세요';
     }
     if (!driveStatus.connected || !driveStatus.isOnline) {
       return driveStatus.dirtyCount > 0
@@ -723,22 +733,41 @@ export const EditorPane: React.FC = () => {
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <p className="text-base font-medium text-[var(--text-secondary)]">
-            선택된 텍스트 시트가 없습니다
+            {hasOpenProject
+              ? '선택된 텍스트 시트가 없습니다'
+              : '열린 Scrivener 프로젝트가 없습니다'}
           </p>
           <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-[var(--text-muted)]">
-            문서 목록에서 시트를 선택하거나 새 텍스트 시트를 만들어 집필을
-            시작하세요.
+            {hasOpenProject
+              ? '문서 목록에서 시트를 선택하거나 새 텍스트 시트를 만들어 집필을 시작하세요.'
+              : 'Google Drive 또는 기기 내부의 .scriv 프로젝트를 열어 원고를 불러오거나 새 시트를 생성하세요.'}
           </p>
-          {!isInsideTrash(binder, selectedFolderId) && (
-            <button
-              type="button"
-              onClick={() => addTextSheet(selectedFolderId, '제목 없는 시트')}
-              className="mt-5 flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90"
-            >
-              <FilePlus2 className="h-4 w-4" />
-              <span>새 텍스트 시트 만들기</span>
-            </button>
-          )}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            {!hasOpenProject && (
+              <button
+                type="button"
+                onClick={() => setProjectExplorerOpen(true)}
+                className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90"
+              >
+                <FolderSearch className="h-4 w-4" />
+                <span>Scrivener 프로젝트 열기</span>
+              </button>
+            )}
+            {!isInsideTrash(binder, selectedFolderId) && (
+              <button
+                type="button"
+                onClick={() => addTextSheet(selectedFolderId, '제목 없는 시트')}
+                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-medium transition-opacity hover:opacity-90 ${
+                  hasOpenProject
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'bg-[var(--selection-bg)] text-[var(--accent)]'
+                }`}
+              >
+                <FilePlus2 className="h-4 w-4" />
+                <span>새 텍스트 시트 만들기</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 

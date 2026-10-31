@@ -17,6 +17,7 @@ export const DEFAULT_GOOGLE_DEEPLINK_REDIRECT_URI =
 
 export interface BuiltInGoogleOAuthConfig {
   clientId: string;
+  clientSecret?: string;
   nativeRedirectUri: string;
   webRedirectUri: string;
 }
@@ -58,6 +59,36 @@ interface GoogleAccountsWindow {
 
 let inMemorySession: GoogleAuthSession | null = null;
 let silentRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let lastConsumedAuthCode: string | null = null;
+let inFlightAuthCodePromise: Promise<GoogleAuthSession | null> | null = null;
+let inFlightAuthCode: string | null = null;
+
+/**
+ * Resolves the optimal `fetch` implementation:
+ * - Uses `customFetch` if explicitly supplied (e.g. unit tests or demo simulator).
+ * - Inside Tauri native runtime (Windows / Android), uses `@tauri-apps/plugin-http` (`reqwest` + `rustls`)
+ *   so Google OAuth token exchange & Drive REST calls never hit WebView CORS restrictions.
+ * - Falls back to standard `globalThis.fetch` in web browsers.
+ */
+export async function resolvePlatformFetch(
+  customFetch?: typeof fetch
+): Promise<typeof fetch> {
+  if (customFetch) {
+    return customFetch;
+  }
+  const isTauriRuntime =
+    typeof window !== 'undefined' &&
+    ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+  if (isTauriRuntime) {
+    try {
+      const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http');
+      return tauriFetch as unknown as typeof fetch;
+    } catch {
+      return fetch;
+    }
+  }
+  return fetch;
+}
 
 function readStorage(key: string): string | null {
   try {
@@ -86,8 +117,7 @@ function writeStorage(key: string, value: string | null): void {
 
 /**
  * Step 7 Section 3.1: Reads production built-in Google OAuth 2.0 PKCE configuration
- * embedded via `.env` (`VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_OAUTH_REDIRECT_URI`)
- * so end users never have to enter an API key or Client ID manually.
+ * embedded via `.env` (`VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_CLIENT_SECRET`, `VITE_GOOGLE_OAUTH_REDIRECT_URI`).
  */
 export function getBuiltInGoogleOAuthConfig(): BuiltInGoogleOAuthConfig {
   const env =
@@ -95,6 +125,8 @@ export function getBuiltInGoogleOAuthConfig(): BuiltInGoogleOAuthConfig {
   const clientId = (
     env.VITE_GOOGLE_CLIENT_ID || DEFAULT_BUILTIN_GOOGLE_CLIENT_ID
   ).trim();
+  const rawSecret = (env.VITE_GOOGLE_CLIENT_SECRET || '').trim();
+  const clientSecret = rawSecret.length > 0 ? rawSecret : undefined;
   const nativeRedirectUri = (
     env.VITE_GOOGLE_OAUTH_REDIRECT_URI || DEFAULT_GOOGLE_DEEPLINK_REDIRECT_URI
   ).trim();
@@ -108,9 +140,36 @@ export function getBuiltInGoogleOAuthConfig(): BuiltInGoogleOAuthConfig {
 
   return {
     clientId,
+    clientSecret,
     nativeRedirectUri,
     webRedirectUri,
   };
+}
+
+export function isRealGoogleClientIdConfigured(clientId?: string): boolean {
+  const target = (clientId ?? getBuiltInGoogleOAuthConfig().clientId).trim();
+  return Boolean(target && target !== DEFAULT_BUILTIN_GOOGLE_CLIENT_ID);
+}
+
+/**
+ * Computes Google's official reversed Client ID URI scheme for Android/iOS OAuth clients
+ * (e.g. `123456-abc.apps.googleusercontent.com` -> `com.googleusercontent.apps.123456-abc:/oauth2redirect`).
+ */
+export function getReversedGoogleClientRedirectUri(
+  clientId: string
+): string | null {
+  const suffix = '.apps.googleusercontent.com';
+  const trimmed = clientId.trim();
+  if (
+    trimmed.endsWith(suffix) &&
+    trimmed !== DEFAULT_BUILTIN_GOOGLE_CLIENT_ID
+  ) {
+    const prefix = trimmed.slice(0, -suffix.length);
+    if (prefix) {
+      return `com.googleusercontent.apps.${prefix}:/oauth2redirect`;
+    }
+  }
+  return null;
 }
 
 export function loadSavedGoogleClientId(): string {
@@ -149,6 +208,7 @@ export function saveGoogleAuthSession(session: GoogleAuthSession | null): void {
 }
 
 export function clearGoogleAuthSession(): void {
+  lastConsumedAuthCode = null;
   saveGoogleAuthSession(null);
 }
 
@@ -194,7 +254,7 @@ export async function createPkcePair(): Promise<{
 
 /**
  * Builds the Google OAuth 2.0 authorization URL requesting `https://www.googleapis.com/auth/drive`
- * and `access_type=offline` with PKCE `S256` so a refresh_token is issued without client_secret.
+ * and `access_type=offline` with PKCE `S256` so a refresh_token is issued.
  */
 export async function buildGoogleOAuthAuthorizeUrl(params: {
   clientId: string;
@@ -231,9 +291,10 @@ export async function buildGoogleOAuthAuthorizeUrl(params: {
 
 /**
  * Step 7 Section 3.2: Launches the one-click `[Google 계정으로 계속하기]` OAuth 2.0 + PKCE flow.
- * - Generates `code_verifier` & SHA-256 `code_challenge` automatically using the built-in Client ID.
- * - Opens the Google OAuth consent screen in the system default browser / Chrome Custom Tabs
- *   via `@tauri-apps/plugin-shell` (returning via `scrivulysses://oauth/callback` deep link).
+ * - On Tauri native runtime (Android / Windows), automatically spins up the local `127.0.0.1:<port>`
+ *   loopback listener in Rust (and bounces Android Chrome back via `scrivulysses://oauth/callback`),
+ *   so a single Google Cloud "Desktop app" OAuth Client ID works across Windows, Android phones, and tablets!
+ * - Falls back to `scrivulysses://oauth/callback` deep-link or web redirect when appropriate.
  */
 export async function launchOneClickGoogleOAuthPkce(options?: {
   openExternalUrl?: (url: string) => Promise<void>;
@@ -245,12 +306,38 @@ export async function launchOneClickGoogleOAuthPkce(options?: {
   redirectUri: string;
 }> {
   const config = getBuiltInGoogleOAuthConfig();
-  const isTauri =
-    options?.isNativeRuntime ??
-    (typeof window !== 'undefined' &&
-      ('__TAURI_INTERNALS__' in window || '__TAURI__' in window));
 
-  const redirectUri = isTauri ? config.nativeRedirectUri : config.webRedirectUri;
+  if (!options?.openExternalUrl && !isRealGoogleClientIdConfigured(config.clientId)) {
+    throw new Error(
+      'Google Cloud OAuth 클라이언트 ID가 아직 설정되지 않았습니다. 프로젝트 루트의 .env 파일(또는 GitHub Secrets)에 VITE_GOOGLE_CLIENT_ID와 VITE_GOOGLE_CLIENT_SECRET을 입력한 뒤 다시 실행해 주세요.'
+    );
+  }
+
+  const hasTauriInternals =
+    typeof window !== 'undefined' &&
+    ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+  const isTauri = options?.isNativeRuntime ?? hasTauriInternals;
+
+  let redirectUri = isTauri ? config.nativeRedirectUri : config.webRedirectUri;
+
+  // In real Tauri runtime (Windows / Android), start the Rust 127.0.0.1:<port> loopback listener
+  // so Google OAuth "Desktop app" Client IDs work seamlessly without SHA-1 or redirect URI mismatch errors.
+  if (hasTauriInternals && !options?.openExternalUrl) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const loopbackUrl = await invoke<string>('start_oauth_loopback_listener');
+      if (loopbackUrl && loopbackUrl.startsWith('http://127.0.0.1:')) {
+        redirectUri = loopbackUrl;
+      }
+    } catch {
+      // Fall back to configured deep-link / reversed client ID URI
+      const reversed = getReversedGoogleClientRedirectUri(config.clientId);
+      if (reversed && !config.clientSecret) {
+        redirectUri = reversed;
+      }
+    }
+  }
+
   const stateNonce = `scriv_${Math.random().toString(36).slice(2, 12)}`;
 
   const { url: authUrl, codeVerifier } = await buildGoogleOAuthAuthorizeUrl({
@@ -278,12 +365,12 @@ export async function launchOneClickGoogleOAuthPkce(options?: {
 
 /**
  * Step 7 Section 3.2: Handles an incoming custom Deep Link (`scrivulysses://oauth/callback?code=...`)
- * or loopback callback URL, exchanges the Authorization Code + PKCE `code_verifier` for
- * `access_token` + `refresh_token`, persists the session, and starts background Silent Refresh.
+ * or loopback callback URL (`http://127.0.0.1:<port>/?code=...`), exchanges the Authorization Code + PKCE
+ * `code_verifier` for `access_token` + `refresh_token`, persists the session, and starts Silent Refresh.
  */
 export async function completeGoogleOAuthCallbackUrl(
   callbackUrl: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
   onSilentRefresh?: (session: GoogleAuthSession) => void
 ): Promise<GoogleAuthSession | null> {
   let parsed: URL;
@@ -303,6 +390,14 @@ export async function completeGoogleOAuthCallbackUrl(
     return null;
   }
 
+  // Deduplicate if both loopback event and Android deep-link bounce deliver the same auth code
+  if (lastConsumedAuthCode === code) {
+    return loadGoogleAuthSession();
+  }
+  if (inFlightAuthCode === code && inFlightAuthCodePromise) {
+    return inFlightAuthCodePromise;
+  }
+
   const expectedState = readStorage(PKCE_STATE_KEY);
   const returnedState = parsed.searchParams.get('state');
   if (expectedState && returnedState && expectedState !== returnedState) {
@@ -314,22 +409,36 @@ export async function completeGoogleOAuthCallbackUrl(
     readStorage(PKCE_REDIRECT_URI_KEY) ||
     (callbackUrl.startsWith('scrivulysses://')
       ? config.nativeRedirectUri
-      : config.webRedirectUri);
+      : callbackUrl.startsWith('http://127.0.0.1:')
+        ? `${parsed.protocol}//${parsed.host}`
+        : config.webRedirectUri);
 
-  const session = await exchangeAuthorizationCodeForTokens(
-    {
-      code,
-      clientId: config.clientId,
-      redirectUri,
-    },
-    fetchImpl
-  );
+  inFlightAuthCode = code;
+  inFlightAuthCodePromise = (async () => {
+    try {
+      const session = await exchangeAuthorizationCodeForTokens(
+        {
+          code,
+          clientId: config.clientId,
+          clientSecret: config.clientSecret,
+          redirectUri,
+        },
+        fetchImpl
+      );
 
-  writeStorage(PKCE_STATE_KEY, null);
-  writeStorage(PKCE_REDIRECT_URI_KEY, null);
+      lastConsumedAuthCode = code;
+      writeStorage(PKCE_STATE_KEY, null);
+      writeStorage(PKCE_REDIRECT_URI_KEY, null);
 
-  scheduleSilentTokenRefresh(onSilentRefresh, fetchImpl);
-  return session;
+      scheduleSilentTokenRefresh(onSilentRefresh, fetchImpl);
+      return session;
+    } finally {
+      inFlightAuthCode = null;
+      inFlightAuthCodePromise = null;
+    }
+  })();
+
+  return inFlightAuthCodePromise;
 }
 
 /**
@@ -343,9 +452,13 @@ export async function exchangeAuthorizationCodeForTokens(
     codeVerifier?: string;
     clientSecret?: string;
   },
-  fetchImpl: typeof fetch = fetch
+  fetchImpl?: typeof fetch
 ): Promise<GoogleAuthSession> {
+  const effectiveFetch = await resolvePlatformFetch(fetchImpl);
   const verifier = params.codeVerifier ?? readStorage(PKCE_VERIFIER_KEY) ?? '';
+  const effectiveSecret =
+    params.clientSecret ?? getBuiltInGoogleOAuthConfig().clientSecret;
+
   const body = new URLSearchParams({
     code: params.code,
     client_id: params.clientId,
@@ -353,9 +466,9 @@ export async function exchangeAuthorizationCodeForTokens(
     grant_type: 'authorization_code',
   });
   if (verifier) body.set('code_verifier', verifier);
-  if (params.clientSecret) body.set('client_secret', params.clientSecret);
+  if (effectiveSecret) body.set('client_secret', effectiveSecret);
 
-  const response = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
+  const response = await effectiveFetch(GOOGLE_TOKEN_ENDPOINT, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -376,7 +489,7 @@ export async function exchangeAuthorizationCodeForTokens(
   };
 
   const expiresInMs = (data.expires_in ?? 3600) * 1000;
-  const email = await fetchDriveAccountEmail(data.access_token, fetchImpl);
+  const email = await fetchDriveAccountEmail(data.access_token, effectiveFetch);
 
   const session: GoogleAuthSession = {
     mode: 'oauth',
@@ -386,7 +499,7 @@ export async function exchangeAuthorizationCodeForTokens(
     scope: data.scope ?? GOOGLE_DRIVE_SCOPE,
     email,
     clientId: params.clientId,
-    clientSecret: params.clientSecret,
+    clientSecret: effectiveSecret,
   };
 
   saveGoogleAuthSession(session);
@@ -399,10 +512,13 @@ export async function exchangeAuthorizationCodeForTokens(
  */
 export async function refreshGoogleAccessToken(
   session: GoogleAuthSession,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl?: typeof fetch
 ): Promise<GoogleAuthSession> {
-  const effectiveClientId =
-    session.clientId || getBuiltInGoogleOAuthConfig().clientId;
+  const effectiveFetch = await resolvePlatformFetch(fetchImpl);
+  const builtIn = getBuiltInGoogleOAuthConfig();
+  const effectiveClientId = session.clientId || builtIn.clientId;
+  const effectiveSecret = session.clientSecret ?? builtIn.clientSecret;
+
   if (!session.refreshToken || !effectiveClientId) {
     throw new Error(
       '리프레시 토큰이 없어 세션을 자동 갱신할 수 없습니다.'
@@ -414,11 +530,11 @@ export async function refreshGoogleAccessToken(
     refresh_token: session.refreshToken,
     grant_type: 'refresh_token',
   });
-  if (session.clientSecret) {
-    body.set('client_secret', session.clientSecret);
+  if (effectiveSecret) {
+    body.set('client_secret', effectiveSecret);
   }
 
-  const response = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
+  const response = await effectiveFetch(GOOGLE_TOKEN_ENDPOINT, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -441,6 +557,7 @@ export async function refreshGoogleAccessToken(
   const updated: GoogleAuthSession = {
     ...session,
     clientId: effectiveClientId,
+    clientSecret: effectiveSecret,
     accessToken: data.access_token,
     refreshToken: data.refresh_token ?? session.refreshToken,
     expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
@@ -464,7 +581,7 @@ export function stopSilentTokenRefresh(): void {
 
 export function scheduleSilentTokenRefresh(
   onRefreshed?: (session: GoogleAuthSession) => void,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl?: typeof fetch
 ): void {
   stopSilentTokenRefresh();
   const session = loadGoogleAuthSession();
@@ -494,8 +611,9 @@ export function scheduleSilentTokenRefresh(
  */
 export async function signInWithGoogleIdentityServices(
   clientId?: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl?: typeof fetch
 ): Promise<GoogleAuthSession> {
+  const effectiveFetch = await resolvePlatformFetch(fetchImpl);
   const trimmedClientId = (
     clientId?.trim() || getBuiltInGoogleOAuthConfig().clientId
   ).trim();
@@ -537,7 +655,7 @@ export async function signInWithGoogleIdentityServices(
   );
 
   const accessToken = tokenResp.access_token!;
-  const email = await fetchDriveAccountEmail(accessToken, fetchImpl);
+  const email = await fetchDriveAccountEmail(accessToken, effectiveFetch);
   const session: GoogleAuthSession = {
     mode: 'oauth',
     accessToken,
@@ -592,10 +710,11 @@ function ensureGoogleIdentityScriptLoaded(): Promise<void> {
  */
 export async function fetchDriveAccountEmail(
   accessToken: string,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl?: typeof fetch
 ): Promise<string | null> {
   try {
-    const res = await fetchImpl(GOOGLE_DRIVE_ABOUT_ENDPOINT, {
+    const effectiveFetch = await resolvePlatformFetch(fetchImpl);
+    const res = await effectiveFetch(GOOGLE_DRIVE_ABOUT_ENDPOINT, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
@@ -615,7 +734,7 @@ export async function fetchDriveAccountEmail(
  * automatically refreshing via refresh_token (Silent Refresh) if expiring within 60s.
  */
 export async function ensureValidAccessToken(
-  fetchImpl: typeof fetch = fetch
+  fetchImpl?: typeof fetch
 ): Promise<string> {
   const session = loadGoogleAuthSession();
   if (!session) {

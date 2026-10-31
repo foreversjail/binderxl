@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import { useScrivStore } from '../store/useScrivStore';
 
 /**
- * Step 7 Section 3.2: Custom Deep-Link (`scrivulysses://oauth/callback`) & Loopback OAuth Listener
+ * Step 7 Section 3.2: Custom Deep-Link (`scrivulysses://oauth/callback`, `com.googleusercontent.apps.*`)
+ * & Native Rust Loopback (`http://127.0.0.1:<port>`) OAuth Listener.
  * Receives Authorization Codes returning from the system default browser / Chrome Custom Tabs
  * and exchanges them for Access + Refresh Tokens via PKCE (`handleOAuthCallbackUrl`).
  */
@@ -12,18 +13,26 @@ export function useOAuthDeepLinkListener(): void {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    let unlistenFn: (() => void) | null = null;
+    let unlistenDeepLink: (() => void) | null = null;
+    let unlistenLoopbackEvent: (() => void) | null = null;
     let cancelled = false;
+
+    const isOAuthCallbackCandidate = (rawUrl: string): boolean => {
+      return (
+        rawUrl.startsWith('scrivulysses://') ||
+        rawUrl.startsWith('com.googleusercontent.apps.') ||
+        rawUrl.startsWith('http://127.0.0.1:') ||
+        rawUrl.includes('code=') ||
+        rawUrl.includes('error=')
+      );
+    };
 
     const processIncomingUrls = (urls: string[] | null | undefined) => {
       if (!urls || cancelled) return;
       for (const rawUrl of urls) {
-        if (
-          rawUrl &&
-          (rawUrl.startsWith('scrivulysses://') || rawUrl.includes('code='))
-        ) {
+        if (rawUrl && isOAuthCallbackCandidate(rawUrl)) {
           void handleOAuthCallbackUrl(rawUrl).catch(() => {
-            // Error state is already stored in driveStatus.errorMessage
+            // Error state is stored in driveStatus.errorMessage
           });
           break;
         }
@@ -33,7 +42,29 @@ export function useOAuthDeepLinkListener(): void {
     const isTauri =
       '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
 
+    const checkPendingLoopbackResult = async () => {
+      if (!isTauri || cancelled) return;
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const pendingUrl = await invoke<string | null>(
+          'consume_oauth_loopback_result'
+        );
+        if (pendingUrl && !cancelled) {
+          processIncomingUrls([pendingUrl]);
+        }
+      } catch {
+        // Ignore if loopback state is unavailable
+      }
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkPendingLoopbackResult();
+      }
+    };
+
     if (isTauri) {
+      // 1) Listen to custom Deep-Link returns (`scrivulysses://oauth/callback?...`)
       void import('@tauri-apps/plugin-deep-link')
         .then(async ({ getCurrent, onOpenUrl }) => {
           if (cancelled) return;
@@ -46,12 +77,39 @@ export function useOAuthDeepLinkListener(): void {
           if (cancelled) {
             unlisten();
           } else {
-            unlistenFn = unlisten;
+            unlistenDeepLink = unlisten;
           }
         })
         .catch(() => {
           // Deep-link plugin unavailable in non-native environment
         });
+
+      // 2) Listen to Rust loopback OAuth server events (`http://127.0.0.1:<port>/?code=...`)
+      void import('@tauri-apps/api/event')
+        .then(async ({ listen }) => {
+          if (cancelled) return;
+          const unlisten = await listen<string>(
+            'oauth-loopback-callback',
+            (event) => {
+              if (event.payload) {
+                processIncomingUrls([event.payload]);
+              }
+            }
+          );
+          if (cancelled) {
+            unlisten();
+          } else {
+            unlistenLoopbackEvent = unlisten;
+          }
+        })
+        .catch(() => {
+          // Event API unavailable
+        });
+
+      // 3) Check pending result on focus/resume (for Android background -> foreground return)
+      void checkPendingLoopbackResult();
+      window.addEventListener('focus', onVisibilityOrFocus);
+      document.addEventListener('visibilitychange', onVisibilityOrFocus);
     } else if (window.location.search.includes('code=')) {
       const fullHref = window.location.href;
       const cleanUrl = `${window.location.origin}${window.location.pathname}`;
@@ -63,8 +121,13 @@ export function useOAuthDeepLinkListener(): void {
 
     return () => {
       cancelled = true;
-      if (unlistenFn) {
-        unlistenFn();
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      if (unlistenDeepLink) {
+        unlistenDeepLink();
+      }
+      if (unlistenLoopbackEvent) {
+        unlistenLoopbackEvent();
       }
     };
   }, [handleOAuthCallbackUrl]);
