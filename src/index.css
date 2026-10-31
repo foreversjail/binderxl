@@ -1,0 +1,120 @@
+@import './styles/fonts.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Core Step 3 Editor Theme & Typography CSS Variables */
+  --editor-bg: #fbfbf9;
+  --editor-text: #1d1e20;
+  --editor-accent: #007aff;
+  --editor-font-family:
+    'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Malgun Gothic', sans-serif;
+  --editor-font-size: 17px;
+  --editor-line-height: 1.85;
+  --para-spacing: 14px;
+  --text-indent: 0em;
+  --editor-padding-x: 48px;
+
+  /* 3-Pane Workspace Chrome Tokens */
+  --surface-library: #f2f2ef;
+  --surface-sheets: #f7f7f5;
+  --surface-editor: #fbfbf9;
+  --text-primary: #1d1e20;
+  --text-secondary: #5b5e65;
+  --text-muted: #92969f;
+  --divider: rgba(0, 0, 0, 0.06);
+  --selection-bg: rgba(0, 122, 255, 0.12);
+  --accent: #007aff;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: var(--app-height, 100dvh);
+  overflow: hidden;
+  background-color: var(--surface-editor);
+  color: var(--text-primary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+input,
+textarea,
+[contenteditable='true'] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Step 3 Section 5: Paragraph Block Spacing & First-Line Indent */
+.scriv-prose-editor .cm-editor {
+  background: transparent;
+}
+
+.scriv-prose-editor .cm-editor.cm-focused {
+  outline: none !important;
+}
+
+.scriv-prose-editor .cm-content {
+  font-family: var(--editor-font-family) !important;
+  font-size: var(--editor-font-size) !important;
+  line-height: var(--editor-line-height) !important;
+  color: var(--editor-text) !important;
+  caret-color: var(--editor-accent) !important;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.scriv-prose-editor .cm-line,
+.scriv-prose-editor p {
+  margin-top: 0;
+  margin-bottom: var(--para-spacing);
+  text-indent: var(--text-indent);
+  line-height: var(--editor-line-height);
+  color: var(--editor-text);
+  transition: opacity 0.2s ease;
+}
+
+/* Step 4 Section 3.2: Paragraph Focus (Active Paragraph 100%, Inactive 28%) */
+.scriv-prose-editor[data-paragraph-focus='true'] .cm-line {
+  opacity: 0.28;
+}
+
+.scriv-prose-editor[data-paragraph-focus='true'] .cm-line.cm-active-paragraph {
+  opacity: 1;
+}
+
+.scriv-prose-editor .cm-placeholder {
+  color: var(--text-muted);
+  opacity: 0.55;
+  font-style: normal;
+  text-indent: 0;
+}
+
+.scriv-prose-editor ::selection {
+  background-color: var(--selection-bg);
+}
+
+/* Minimal unobtrusive scrollbars matching Ulysses aesthetic */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.22) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(128, 128, 128, 0.22);
+  border-radius: 9999px;
+}

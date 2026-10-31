@@ -1,0 +1,2606 @@
+import { create } from 'zustand';
+import {
+  BinderItem,
+  ConflictResolutionStrategy,
+  DesktopLayoutMode,
+  DocumentData,
+  DriveProjectMapping,
+  DriveScrivFolderSummary,
+  EditorSettings,
+  GoogleDriveAccountStatus,
+  MobilePane,
+  RecentLocalProject,
+  StorageBackendKind,
+  SyncConflictInfo,
+  SyncItemKind,
+  SyncItemRecord,
+} from '../types/scrivener';
+import {
+  hydrateBundleFromScrivenerFiles,
+  INITIAL_MOCK_BINDER,
+  INITIAL_MOCK_DOCUMENTS,
+  INITIAL_MOCK_RAW_FILES,
+  INITIAL_MOCK_SCRIVX_XML,
+  MOCK_PROJECT_NAME,
+  RawScrivenerDocFiles,
+} from '../data/mockScrivenerProject';
+import {
+  clearAllOfflineCachesFromDb,
+  clearCachedProject,
+  flushProjectAndQueueImmediate,
+  loadCachedProject,
+  loadDirtySyncQueueFromDb,
+  loadSavedSettings,
+  saveCachedProject,
+  saveSettingsToDb,
+  syncQueueRecordsToDb,
+} from '../lib/db';
+import {
+  addBinderItemInScrivx,
+  decodeRtfToPlainText,
+  deleteBinderItemInScrivx,
+  emptyTrashInScrivx,
+  encodePlainTextToRtf,
+  formatScrivenerTimestamp,
+  moveBinderItemInScrivx,
+  parseScrivx,
+  renameBinderItemInScrivx,
+  touchBinderItemModifiedInScrivx,
+} from '../lib/scrivener';
+import {
+  clearGoogleAuthSession,
+  completeGoogleOAuthCallbackUrl,
+  demoDriveFetch,
+  ensureValidAccessToken,
+  fetchDriveAccountEmail,
+  formatMobileCopyTitle,
+  GOOGLE_DRIVE_SCOPE,
+  GoogleAuthSession,
+  GoogleDriveApiClient,
+  launchOneClickGoogleOAuthPkce,
+  loadGoogleAuthSession,
+  loadSavedGoogleClientId,
+  openScrivProjectFromDrive,
+  resetDemoDriveCloud,
+  saveGoogleAuthSession,
+  saveGoogleClientId,
+  scheduleSilentTokenRefresh,
+  signInWithGoogleIdentityServices,
+  simulateRemotePcEditOnDemoDrive,
+  syncDirtyItemsToDrive,
+} from '../lib/drive';
+import {
+  GoogleDriveStorageProvider,
+  loadRecentLocalProjects,
+  LocalFileSystemStorageProvider,
+  openLocalScrivProjectBundle,
+  recordRecentLocalProject,
+  removeRecentLocalProject,
+  StorageProvider,
+} from '../lib/storage';
+import {
+  findFirstTextSheet,
+  findItemByUuid,
+  findParentOfItem,
+  getAncestorIds,
+  isInsideTrash,
+  isSystemRootFolder,
+  touchItemModified,
+} from '../utils/treeUtils';
+
+const DEFAULT_SETTINGS: EditorSettings = {
+  counterMode: 'chars',
+};
+
+const INITIAL_DRAFT_ID = INITIAL_MOCK_BINDER[0].uuid;
+const INITIAL_SHEET_ID = 'B1000000-0000-4000-8000-000000000101';
+export const SYNC_DEBOUNCE_MS = 3000;
+
+let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let customDriveClientOverride: GoogleDriveApiClient | null = null;
+let customLocalProviderOverride: LocalFileSystemStorageProvider | null = null;
+let defaultLocalProviderInstance: LocalFileSystemStorageProvider | null = null;
+let pendingLocalIoChain: Promise<void> = Promise.resolve();
+let isSyncInFlight = false;
+const LAUNCHER_ONBOARDING_KEY = 'scrivapp-launcher-welcomed-v1';
+
+export function setCustomDriveClientForTesting(
+  client: GoogleDriveApiClient | null
+): void {
+  customDriveClientOverride = client;
+}
+
+export function setCustomLocalStorageProviderForTesting(
+  provider: LocalFileSystemStorageProvider | null
+): void {
+  customLocalProviderOverride = provider;
+}
+
+function resolveLocalStorageProvider(): LocalFileSystemStorageProvider {
+  if (customLocalProviderOverride) return customLocalProviderOverride;
+  if (!defaultLocalProviderInstance) {
+    defaultLocalProviderInstance = new LocalFileSystemStorageProvider();
+  }
+  return defaultLocalProviderInstance;
+}
+
+function enqueueLocalDiskIo(task: () => Promise<void>): Promise<void> {
+  const next = pendingLocalIoChain.then(task, task);
+  pendingLocalIoChain = next.catch(() => {
+    // Errors handled inside task so queue never stalls
+  });
+  return next;
+}
+
+function buildDefaultDemoMapping(): {
+  mapping: DriveProjectMapping;
+  syncItems: Record<string, SyncItemRecord>;
+} {
+  const baseIso = '2026-10-30T09:00:00.000Z';
+  const dataFoldersByUuid: DriveProjectMapping['dataFoldersByUuid'] = {};
+  const syncItems: Record<string, SyncItemRecord> = {
+    __scrivx__: {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: 'demo-proj-voyage-scrivx',
+      serverModifiedTime: baseIso,
+      localModifiedTime: null,
+      dirty: false,
+      requiresBackup: false,
+    },
+  };
+
+  for (const [uuid, files] of Object.entries(INITIAL_MOCK_RAW_FILES)) {
+    const folderId = `demo-voyage-uuid-${uuid}`;
+    const entry: DriveProjectMapping['dataFoldersByUuid'][string] = {
+      uuid,
+      uuidFolderId: folderId,
+    };
+    if (files.contentRtf) {
+      entry.contentFileId = `${folderId}-content`;
+      entry.contentModifiedTime = baseIso;
+      syncItems[`${uuid}:content`] = {
+        key: `${uuid}:content`,
+        kind: 'content',
+        uuid,
+        fileId: entry.contentFileId,
+        serverModifiedTime: baseIso,
+        localModifiedTime: null,
+        dirty: false,
+      };
+    }
+    if (files.synopsisTxt) {
+      entry.synopsisFileId = `${folderId}-synopsis`;
+      entry.synopsisModifiedTime = baseIso;
+      syncItems[`${uuid}:synopsis`] = {
+        key: `${uuid}:synopsis`,
+        kind: 'synopsis',
+        uuid,
+        fileId: entry.synopsisFileId,
+        serverModifiedTime: baseIso,
+        localModifiedTime: null,
+        dirty: false,
+      };
+    }
+    if (files.notesRtf) {
+      entry.notesFileId = `${folderId}-notes`;
+      entry.notesModifiedTime = baseIso;
+      syncItems[`${uuid}:notes`] = {
+        key: `${uuid}:notes`,
+        kind: 'notes',
+        uuid,
+        fileId: entry.notesFileId,
+        serverModifiedTime: baseIso,
+        localModifiedTime: null,
+        dirty: false,
+      };
+    }
+    dataFoldersByUuid[uuid] = entry;
+  }
+
+  return {
+    mapping: {
+      projectFolderId: 'demo-proj-voyage',
+      projectName: MOCK_PROJECT_NAME,
+      scrivxFileId: 'demo-proj-voyage-scrivx',
+      scrivxFileName: MOCK_PROJECT_NAME.replace(/\.scriv$/i, '.scrivx'),
+      scrivxModifiedTime: baseIso,
+      filesFolderId: 'demo-proj-voyage-files',
+      dataFolderId: 'demo-proj-voyage-data',
+      dataFoldersByUuid,
+    },
+    syncItems,
+  };
+}
+
+function countDirtyItems(syncItems: Record<string, SyncItemRecord>): number {
+  return Object.values(syncItems).filter((i) => i.dirty).length;
+}
+
+function markSyncItemDirty(
+  syncItems: Record<string, SyncItemRecord>,
+  params: {
+    key: string;
+    kind: SyncItemKind;
+    uuid?: string;
+    fileId?: string;
+    requiresBackup?: boolean;
+  }
+): Record<string, SyncItemRecord> {
+  const existing = syncItems[params.key];
+  const nowIso = new Date().toISOString();
+  return {
+    ...syncItems,
+    [params.key]: {
+      key: params.key,
+      kind: params.kind,
+      uuid: params.uuid ?? existing?.uuid,
+      fileId: params.fileId ?? existing?.fileId,
+      serverModifiedTime: existing?.serverModifiedTime ?? null,
+      localModifiedTime: nowIso,
+      dirty: true,
+      requiresBackup:
+        params.requiresBackup !== undefined
+          ? Boolean(params.requiresBackup || existing?.requiresBackup)
+          : existing?.requiresBackup,
+    },
+  };
+}
+
+interface ScrivStoreState {
+  isHydrated: boolean;
+  projectName: string;
+  storageKind: StorageBackendKind;
+  localProjectRoot: string | null;
+  recentLocalProjects: RecentLocalProject[];
+  isOAuthPending: boolean;
+  driveStatus: GoogleDriveAccountStatus;
+
+  // Step 5 Google Drive mapping, Offline Sync Queue, & Conflict Guard states
+  driveMapping: DriveProjectMapping | null;
+  syncItems: Record<string, SyncItemRecord>;
+  activeConflict: SyncConflictInfo | null;
+  lastBackupScrivxName: string | null;
+  isProjectExplorerOpen: boolean;
+  availableDriveProjects: DriveScrivFolderSummary[];
+  isLoadingDriveProjects: boolean;
+  oauthClientId: string;
+
+  // Step 2 Scrivener 3 Core Engine representations (.scrivx XML + Files/Data/[UUID]/*.rtf)
+  rawScrivxXml: string;
+  rawFiles: Record<string, RawScrivenerDocFiles>;
+
+  // Hydrated UI models
+  binder: BinderItem[];
+  documents: Record<string, DocumentData>;
+  expandedFolderIds: string[];
+  selectedFolderId: string;
+  selectedSheetId: string | null;
+
+  // Navigation & UI states
+  activeMobilePane: MobilePane;
+  desktopLayout: DesktopLayoutMode;
+  isDistractionFree: boolean;
+  isInspectorOpen: boolean;
+  isSettingsOpen: boolean;
+  settings: EditorSettings;
+
+  // Lifecycle & Persistence
+  hydrateFromStorage: () => Promise<void>;
+  persistSnapshot: (options?: { scheduleSync?: boolean; immediateSync?: boolean }) => void;
+  flushToLocalIndexedDbNow: () => Promise<void>;
+  resetToMockProject: () => Promise<void>;
+
+  // Step 5 Cloud, Sync Queue, Explorer & Conflict Resolution actions
+  getDriveClient: () => GoogleDriveApiClient | null;
+  getLocalStorageProvider: () => LocalFileSystemStorageProvider;
+  getActiveStorageProvider: () => StorageProvider | null;
+  flushLocalDiskWrites: () => Promise<void>;
+  setProjectExplorerOpen: (open: boolean) => void;
+  setNetworkOnline: (online: boolean) => void;
+  setOAuthClientId: (clientId: string) => void;
+  startOneClickGoogleLogin: (options?: {
+    openExternalUrl?: (url: string) => Promise<void>;
+    isNativeRuntime?: boolean;
+  }) => Promise<{
+    authUrl: string;
+    state: string;
+    redirectUri: string;
+  }>;
+  handleOAuthCallbackUrl: (
+    callbackUrl: string,
+    fetchImpl?: typeof fetch
+  ) => Promise<boolean>;
+  pickAndOpenLocalFolder: () => Promise<boolean>;
+  openLocalFolderByPath: (projectRoot: string) => Promise<void>;
+  removeRecentLocalProjectItem: (path: string) => void;
+  connectGoogleOAuth: (clientId: string) => Promise<void>;
+  connectWithManualTokens: (params: {
+    accessToken: string;
+    refreshToken?: string;
+    clientId?: string;
+    clientSecret?: string;
+    expiresInSeconds?: number;
+  }) => Promise<void>;
+  connectDemoCloudDrive: () => Promise<void>;
+  disconnectGoogleDrive: () => void;
+  refreshDriveProjectList: () => Promise<DriveScrivFolderSummary[]>;
+  openDriveProject: (folder: { id: string; name: string }) => Promise<void>;
+  flushSyncQueue: (forceOverwriteKeys?: Set<string>) => Promise<void>;
+  syncNow: () => Promise<void>;
+  clearOfflineCache: () => Promise<void>;
+  resolveSyncConflict: (strategy: ConflictResolutionStrategy) => Promise<void>;
+  simulateRemoteConflictForDemo: (target?: 'sheet' | 'scrivx') => string | null;
+
+  // Navigation actions
+  selectFolder: (folderUuid: string, switchMobilePane?: boolean) => void;
+  selectSheet: (sheetUuid: string, switchMobilePane?: boolean) => void;
+  toggleFolderExpand: (folderUuid: string) => void;
+  setMobilePane: (pane: MobilePane) => void;
+  toggleSidebarFromEditor: () => void;
+  setDesktopLayout: (mode: DesktopLayoutMode) => void;
+  setDistractionFree: (active: boolean) => void;
+  toggleInspector: () => void;
+  setInspectorOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
+
+  // Binder CRUD actions (backed by .scrivx XML parser/builder)
+  addRootFolder: (title?: string) => string;
+  addSubfolder: (parentFolderUuid: string, title?: string) => string | null;
+  addTextSheet: (parentFolderUuid: string, title?: string) => string | null;
+  renameBinderItem: (uuid: string, newTitle: string, allowRaw?: boolean) => void;
+  deleteBinderItem: (uuid: string) => void;
+  moveBinderItem: (uuid: string, direction: 'up' | 'down') => void;
+  emptyTrash: () => void;
+
+  // Document & Editor actions (backed by Windows Korean RTF codec)
+  updateSheetContent: (uuid: string, content: string) => void;
+  updateSheetSynopsis: (uuid: string, synopsis: string) => void;
+  updateSheetNotes: (uuid: string, notes: string) => void;
+
+  // Settings & Account Demo actions
+  updateSettings: (partial: Partial<EditorSettings>) => void;
+  cycleCounterMode: () => void;
+  toggleDriveConnectionDemo: () => void;
+}
+
+const initialDemo = buildDefaultDemoMapping();
+
+export const useScrivStore = create<ScrivStoreState>((set, get) => ({
+  isHydrated: false,
+  projectName: MOCK_PROJECT_NAME,
+  storageKind: 'gdrive',
+  localProjectRoot: null,
+  recentLocalProjects: loadRecentLocalProjects(),
+  isOAuthPending: false,
+  driveStatus: {
+    connected: true,
+    isOnline: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+    mode: 'demo',
+    email: 'writer.ulysses@gmail.com',
+    syncState: 'synced',
+    dirtyCount: 0,
+    lastSyncedAt: new Date().toISOString(),
+    errorMessage: null,
+  },
+
+  driveMapping: initialDemo.mapping,
+  syncItems: initialDemo.syncItems,
+  activeConflict: null,
+  lastBackupScrivxName: null,
+  isProjectExplorerOpen: false,
+  availableDriveProjects: [],
+  isLoadingDriveProjects: false,
+  oauthClientId: loadSavedGoogleClientId(),
+
+  rawScrivxXml: INITIAL_MOCK_SCRIVX_XML,
+  rawFiles: INITIAL_MOCK_RAW_FILES,
+  binder: INITIAL_MOCK_BINDER,
+  documents: INITIAL_MOCK_DOCUMENTS,
+  expandedFolderIds: [
+    INITIAL_MOCK_BINDER[0].uuid,
+    INITIAL_MOCK_BINDER[1].uuid,
+  ],
+  selectedFolderId: INITIAL_DRAFT_ID,
+  selectedSheetId: INITIAL_SHEET_ID,
+
+  activeMobilePane: 'library',
+  desktopLayout: 'three-pane',
+  isDistractionFree: false,
+  isInspectorOpen: false,
+  isSettingsOpen: false,
+  settings: DEFAULT_SETTINGS,
+
+  getDriveClient: () => {
+    if (customDriveClientOverride) return customDriveClientOverride;
+    const { driveStatus } = get();
+    if (!driveStatus.connected) return null;
+
+    if (driveStatus.mode === 'demo') {
+      return new GoogleDriveApiClient({
+        getAccessToken: async () => 'demo-access-token',
+        fetchImpl: demoDriveFetch,
+      });
+    }
+
+    if (driveStatus.mode === 'oauth') {
+      return new GoogleDriveApiClient({
+        getAccessToken: () => ensureValidAccessToken(),
+      });
+    }
+
+    return null;
+  },
+
+  getLocalStorageProvider: () => resolveLocalStorageProvider(),
+
+  getActiveStorageProvider: () => {
+    const state = get();
+    if (state.storageKind === 'local') {
+      return resolveLocalStorageProvider();
+    }
+    const client = state.getDriveClient();
+    if (!client) return null;
+    return new GoogleDriveStorageProvider(client, state.driveMapping);
+  },
+
+  flushLocalDiskWrites: async () => {
+    await pendingLocalIoChain;
+  },
+
+  hydrateFromStorage: async () => {
+    const [cachedProject, savedSettings] = await Promise.all([
+      loadCachedProject(),
+      loadSavedSettings(),
+    ]);
+
+    const savedAuth = loadGoogleAuthSession();
+    const recents = loadRecentLocalProjects();
+    const isOnline =
+      typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+
+    if (savedAuth?.mode === 'oauth' && savedAuth.refreshToken) {
+      scheduleSilentTokenRefresh((refreshed) => {
+        set((s) => ({
+          driveStatus: {
+            ...s.driveStatus,
+            email: refreshed.email ?? s.driveStatus.email,
+          },
+        }));
+      });
+    }
+
+    let hydratedState: Partial<ScrivStoreState> = {};
+
+    if (cachedProject) {
+      const projectKey =
+        cachedProject.storageKind === 'local' && cachedProject.localProjectRoot
+          ? `local:${cachedProject.localProjectRoot}`
+          : cachedProject.driveMapping?.projectFolderId
+            ? `project:${cachedProject.driveMapping.projectFolderId}`
+            : 'active-mock-project';
+      const queuedDirty = await loadDirtySyncQueueFromDb(projectKey);
+
+      const mergedSyncItems: Record<string, SyncItemRecord> = {
+        ...(cachedProject.syncItems ?? initialDemo.syncItems),
+      };
+      for (const qItem of queuedDirty) {
+        mergedSyncItems[qItem.key] = {
+          key: qItem.key,
+          kind: qItem.kind,
+          uuid: qItem.uuid,
+          fileId: qItem.fileId,
+          serverModifiedTime: qItem.serverModifiedTime,
+          localModifiedTime: qItem.localModifiedTime,
+          dirty: true,
+          requiresBackup: qItem.requiresBackup,
+        };
+      }
+
+      if (cachedProject.rawScrivxXml && cachedProject.rawFiles) {
+        const parsed = hydrateBundleFromScrivenerFiles(
+          cachedProject.rawScrivxXml,
+          cachedProject.rawFiles
+        );
+        hydratedState = {
+          projectName: cachedProject.projectName,
+          storageKind: cachedProject.storageKind ?? 'gdrive',
+          localProjectRoot: cachedProject.localProjectRoot ?? null,
+          rawScrivxXml: cachedProject.rawScrivxXml,
+          rawFiles: cachedProject.rawFiles,
+          binder: parsed.binder,
+          documents: parsed.documents,
+          driveMapping:
+            cachedProject.storageKind === 'local'
+              ? null
+              : cachedProject.driveMapping ?? initialDemo.mapping,
+          syncItems: mergedSyncItems,
+          selectedFolderId:
+            findItemByUuid(parsed.binder, cachedProject.selectedFolderId)
+              ?.uuid ?? parsed.binder[0].uuid,
+          selectedSheetId:
+            cachedProject.selectedSheetId &&
+            findItemByUuid(parsed.binder, cachedProject.selectedSheetId)
+              ? cachedProject.selectedSheetId
+              : null,
+          expandedFolderIds: cachedProject.expandedFolderIds,
+        };
+      } else {
+        hydratedState = {
+          projectName: cachedProject.projectName,
+          storageKind: cachedProject.storageKind ?? 'gdrive',
+          localProjectRoot: cachedProject.localProjectRoot ?? null,
+          binder: cachedProject.binder,
+          documents: cachedProject.documents,
+          driveMapping:
+            cachedProject.storageKind === 'local'
+              ? null
+              : cachedProject.driveMapping ?? initialDemo.mapping,
+          syncItems: mergedSyncItems,
+          selectedFolderId:
+            findItemByUuid(cachedProject.binder, cachedProject.selectedFolderId)
+              ?.uuid ?? cachedProject.binder[0].uuid,
+          selectedSheetId:
+            cachedProject.selectedSheetId &&
+            findItemByUuid(cachedProject.binder, cachedProject.selectedSheetId)
+              ? cachedProject.selectedSheetId
+              : null,
+          expandedFolderIds: cachedProject.expandedFolderIds,
+        };
+      }
+    }
+
+    const nextSyncItems = hydratedState.syncItems ?? get().syncItems;
+    const effectiveStorageKind = hydratedState.storageKind ?? 'gdrive';
+    const dirtyCount =
+      effectiveStorageKind === 'local' ? 0 : countDirtyItems(nextSyncItems);
+
+    const driveMode: GoogleDriveAccountStatus['mode'] =
+      effectiveStorageKind === 'local'
+        ? 'local'
+        : savedAuth?.mode === 'oauth'
+          ? 'oauth'
+          : savedAuth?.mode === 'demo'
+            ? 'demo'
+            : 'demo';
+
+    let showInitialLauncher = false;
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        window.localStorage &&
+        !cachedProject &&
+        !savedAuth &&
+        recents.length === 0 &&
+        !window.localStorage.getItem(LAUNCHER_ONBOARDING_KEY)
+      ) {
+        window.localStorage.setItem(LAUNCHER_ONBOARDING_KEY, '1');
+        showInitialLauncher = true;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    set({
+      isHydrated: true,
+      oauthClientId: loadSavedGoogleClientId(),
+      recentLocalProjects: recents,
+      ...(showInitialLauncher ? { isProjectExplorerOpen: true } : {}),
+      ...hydratedState,
+      driveStatus: {
+        ...get().driveStatus,
+        connected: effectiveStorageKind === 'local' ? Boolean(savedAuth) : true,
+        isOnline,
+        mode: driveMode,
+        email:
+          savedAuth?.email ??
+          (effectiveStorageKind === 'local'
+            ? null
+            : 'writer.ulysses@gmail.com'),
+        dirtyCount,
+        syncState:
+          effectiveStorageKind === 'local'
+            ? 'synced'
+            : !isOnline
+              ? 'offline'
+              : dirtyCount > 0
+                ? 'pending'
+                : 'synced',
+      },
+      ...(savedSettings?.counterMode
+        ? {
+            settings: { counterMode: savedSettings.counterMode },
+          }
+        : {}),
+    });
+
+    if (effectiveStorageKind === 'gdrive' && isOnline && dirtyCount > 0) {
+      void get().flushSyncQueue();
+    }
+  },
+
+  persistSnapshot: (options = {}) => {
+    const state = get();
+    const projectKey =
+      state.storageKind === 'local' && state.localProjectRoot
+        ? `local:${state.localProjectRoot}`
+        : state.driveMapping?.projectFolderId
+          ? `project:${state.driveMapping.projectFolderId}`
+          : 'active-mock-project';
+
+    void saveCachedProject(
+      {
+        projectName: state.projectName,
+        storageKind: state.storageKind,
+        localProjectRoot: state.localProjectRoot,
+        rawScrivxXml: state.rawScrivxXml,
+        rawFiles: state.rawFiles,
+        binder: state.binder,
+        documents: state.documents,
+        selectedFolderId: state.selectedFolderId,
+        selectedSheetId: state.selectedSheetId,
+        expandedFolderIds: state.expandedFolderIds,
+        driveMapping: state.driveMapping,
+        syncItems: state.syncItems,
+      },
+      projectKey
+    );
+
+    if (state.storageKind === 'local') {
+      set((s) => ({
+        driveStatus: {
+          ...s.driveStatus,
+          dirtyCount: 0,
+          syncState: 'synced',
+          lastSyncedAt: new Date().toISOString(),
+        },
+      }));
+      return;
+    }
+
+    void syncQueueRecordsToDb(projectKey, state.syncItems);
+
+    const dirtyCount = countDirtyItems(state.syncItems);
+    const canSyncOnline =
+      state.driveStatus.connected &&
+      state.driveStatus.isOnline &&
+      Boolean(state.driveMapping);
+
+    if (state.activeConflict) {
+      set((s) => ({
+        driveStatus: {
+          ...s.driveStatus,
+          dirtyCount,
+          syncState: 'conflict',
+        },
+      }));
+      return;
+    }
+
+    if (!canSyncOnline) {
+      if (syncDebounceTimer) {
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = null;
+      }
+      set((s) => ({
+        driveStatus: {
+          ...s.driveStatus,
+          dirtyCount,
+          syncState: 'offline',
+        },
+      }));
+      return;
+    }
+
+    if (dirtyCount === 0) {
+      set((s) => ({
+        driveStatus: {
+          ...s.driveStatus,
+          dirtyCount: 0,
+          syncState: 'synced',
+        },
+      }));
+      return;
+    }
+
+    if (options.immediateSync) {
+      if (syncDebounceTimer) {
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = null;
+      }
+      void get().flushSyncQueue();
+      return;
+    }
+
+    if (options.scheduleSync !== false) {
+      set((s) => ({
+        driveStatus: {
+          ...s.driveStatus,
+          dirtyCount,
+          syncState: isSyncInFlight ? 'syncing' : 'pending',
+        },
+      }));
+
+      if (syncDebounceTimer) {
+        clearTimeout(syncDebounceTimer);
+      }
+      // Step 5 Section 2.3: 3-second Debounce after typing stops
+      syncDebounceTimer = setTimeout(() => {
+        syncDebounceTimer = null;
+        void get().flushSyncQueue();
+      }, SYNC_DEBOUNCE_MS);
+    }
+  },
+
+  flushToLocalIndexedDbNow: async () => {
+    if (syncDebounceTimer) {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+    await pendingLocalIoChain;
+    const state = get();
+    const projectKey =
+      state.storageKind === 'local' && state.localProjectRoot
+        ? `local:${state.localProjectRoot}`
+        : state.driveMapping?.projectFolderId
+          ? `project:${state.driveMapping.projectFolderId}`
+          : 'active-mock-project';
+
+    await flushProjectAndQueueImmediate(
+      {
+        projectName: state.projectName,
+        storageKind: state.storageKind,
+        localProjectRoot: state.localProjectRoot,
+        rawScrivxXml: state.rawScrivxXml,
+        rawFiles: state.rawFiles,
+        binder: state.binder,
+        documents: state.documents,
+        selectedFolderId: state.selectedFolderId,
+        selectedSheetId: state.selectedSheetId,
+        expandedFolderIds: state.expandedFolderIds,
+        driveMapping: state.driveMapping,
+        syncItems: state.syncItems,
+      },
+      projectKey,
+      state.syncItems
+    );
+  },
+
+  resetToMockProject: async () => {
+    if (syncDebounceTimer) {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+    resetDemoDriveCloud();
+    await clearCachedProject('project:demo-proj-voyage');
+    const freshHydrated = hydrateBundleFromScrivenerFiles(
+      INITIAL_MOCK_SCRIVX_XML,
+      INITIAL_MOCK_RAW_FILES
+    );
+    const freshDemo = buildDefaultDemoMapping();
+    await syncQueueRecordsToDb('project:demo-proj-voyage', freshDemo.syncItems);
+
+    set({
+      projectName: MOCK_PROJECT_NAME,
+      storageKind: 'gdrive',
+      localProjectRoot: null,
+      recentLocalProjects: loadRecentLocalProjects(),
+      isOAuthPending: false,
+      driveMapping: freshDemo.mapping,
+      syncItems: freshDemo.syncItems,
+      activeConflict: null,
+      lastBackupScrivxName: null,
+      oauthClientId: loadSavedGoogleClientId(),
+      rawScrivxXml: INITIAL_MOCK_SCRIVX_XML,
+      rawFiles: INITIAL_MOCK_RAW_FILES,
+      binder: freshHydrated.binder,
+      documents: freshHydrated.documents,
+      expandedFolderIds: [
+        freshHydrated.binder[0].uuid,
+        freshHydrated.binder[1].uuid,
+      ],
+      selectedFolderId: INITIAL_DRAFT_ID,
+      selectedSheetId: INITIAL_SHEET_ID,
+      isDistractionFree: false,
+      driveStatus: {
+        connected: true,
+        isOnline:
+          typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+        mode: 'demo',
+        email: 'writer.ulysses@gmail.com',
+        syncState: 'synced',
+        dirtyCount: 0,
+        lastSyncedAt: new Date().toISOString(),
+        errorMessage: null,
+      },
+    });
+  },
+
+  setProjectExplorerOpen: (open) => {
+    set({ isProjectExplorerOpen: open });
+    if (open && get().driveStatus.connected && get().driveStatus.isOnline) {
+      void get().refreshDriveProjectList();
+    }
+  },
+
+  setNetworkOnline: (online) => {
+    set((state) => {
+      const dirtyCount = countDirtyItems(state.syncItems);
+      return {
+        driveStatus: {
+          ...state.driveStatus,
+          isOnline: online,
+          syncState: state.activeConflict
+            ? 'conflict'
+            : !online || !state.driveStatus.connected
+              ? 'offline'
+              : dirtyCount > 0
+                ? 'pending'
+                : 'synced',
+        },
+      };
+    });
+
+    if (
+      online &&
+      get().driveStatus.connected &&
+      !get().activeConflict &&
+      countDirtyItems(get().syncItems) > 0
+    ) {
+      void get().flushSyncQueue();
+    }
+  },
+
+  setOAuthClientId: (clientId) => {
+    saveGoogleClientId(clientId);
+    set({ oauthClientId: clientId.trim() });
+  },
+
+  startOneClickGoogleLogin: async (options) => {
+    set({ isOAuthPending: true });
+    try {
+      const launched = await launchOneClickGoogleOAuthPkce(options);
+      return {
+        authUrl: launched.authUrl,
+        state: launched.state,
+        redirectUri: launched.redirectUri,
+      };
+    } catch (err) {
+      set({ isOAuthPending: false });
+      throw err;
+    }
+  },
+
+  handleOAuthCallbackUrl: async (callbackUrl, fetchImpl) => {
+    try {
+      const session = await completeGoogleOAuthCallbackUrl(
+        callbackUrl,
+        fetchImpl,
+        (refreshed) => {
+          set((s) => ({
+            driveStatus: {
+              ...s.driveStatus,
+              email: refreshed.email ?? s.driveStatus.email,
+            },
+          }));
+        }
+      );
+      if (!session) {
+        set({ isOAuthPending: false });
+        return false;
+      }
+
+      set((state) => ({
+        isOAuthPending: false,
+        storageKind: 'gdrive',
+        localProjectRoot: null,
+        isProjectExplorerOpen: true,
+        driveStatus: {
+          ...state.driveStatus,
+          connected: true,
+          mode: 'oauth',
+          email: session.email ?? 'Google 계정 연결됨',
+          syncState: state.driveStatus.isOnline ? 'synced' : 'offline',
+          errorMessage: null,
+        },
+      }));
+
+      await get().refreshDriveProjectList();
+      return true;
+    } catch (err) {
+      set((state) => ({
+        isOAuthPending: false,
+        driveStatus: {
+          ...state.driveStatus,
+          errorMessage:
+            err instanceof Error
+              ? err.message
+              : 'Google OAuth 로그인 처리 중 오류가 발생했습니다.',
+        },
+      }));
+      throw err;
+    }
+  },
+
+  pickAndOpenLocalFolder: async () => {
+    const provider = resolveLocalStorageProvider();
+    const picked = await provider.pickAndValidateProjectFolder();
+    if (!picked) {
+      return false;
+    }
+    await get().openLocalFolderByPath(picked.projectRoot);
+    return true;
+  },
+
+  openLocalFolderByPath: async (projectRoot) => {
+    const state = get();
+    if (
+      state.storageKind === 'gdrive' &&
+      state.driveStatus.connected &&
+      state.driveStatus.isOnline &&
+      !state.activeConflict &&
+      countDirtyItems(state.syncItems) > 0
+    ) {
+      await get().flushSyncQueue();
+    }
+
+    await pendingLocalIoChain;
+    const provider = resolveLocalStorageProvider();
+    const loaded = await openLocalScrivProjectBundle(provider, projectRoot);
+    const updatedRecents = recordRecentLocalProject({
+      path: loaded.projectRoot,
+      name: loaded.projectName,
+      scrivxFileName: loaded.scrivxFileName,
+    });
+
+    const firstRoot = loaded.binder[0];
+    const firstSheet = firstRoot ? findFirstTextSheet(firstRoot) : null;
+
+    set((s) => ({
+      projectName: loaded.projectName,
+      storageKind: 'local',
+      localProjectRoot: loaded.projectRoot,
+      recentLocalProjects: updatedRecents,
+      driveMapping: null,
+      syncItems: {},
+      activeConflict: null,
+      lastBackupScrivxName: null,
+      rawScrivxXml: loaded.rawScrivxXml,
+      rawFiles: loaded.rawFiles,
+      binder: loaded.binder,
+      documents: loaded.documents,
+      selectedFolderId: firstRoot?.uuid ?? '',
+      selectedSheetId: firstSheet?.uuid ?? null,
+      expandedFolderIds: loaded.binder.slice(0, 2).map((b) => b.uuid),
+      isDistractionFree: false,
+      isProjectExplorerOpen: false,
+      driveStatus: {
+        ...s.driveStatus,
+        mode: 'local',
+        syncState: 'synced',
+        dirtyCount: 0,
+        lastSyncedAt: new Date().toISOString(),
+        errorMessage: null,
+      },
+    }));
+
+    get().persistSnapshot({ scheduleSync: false });
+  },
+
+  removeRecentLocalProjectItem: (path) => {
+    const next = removeRecentLocalProject(path);
+    set({ recentLocalProjects: next });
+  },
+
+  connectGoogleOAuth: async (clientId) => {
+    const effectiveClientId = clientId.trim() || get().oauthClientId;
+    if (effectiveClientId) {
+      saveGoogleClientId(effectiveClientId);
+      set({ oauthClientId: effectiveClientId });
+    }
+    const session = await signInWithGoogleIdentityServices(effectiveClientId);
+    set((state) => ({
+      driveStatus: {
+        ...state.driveStatus,
+        connected: true,
+        mode: 'oauth',
+        email: session.email ?? 'Google Drive 계정',
+        syncState: state.driveStatus.isOnline ? 'synced' : 'offline',
+        errorMessage: null,
+      },
+    }));
+    await get().refreshDriveProjectList();
+  },
+
+  connectWithManualTokens: async (params) => {
+    const trimmedAccess = params.accessToken.trim();
+    if (!trimmedAccess) {
+      throw new Error('액세스 토큰을 입력해 주세요.');
+    }
+    const email = await fetchDriveAccountEmail(trimmedAccess);
+    const session: GoogleAuthSession = {
+      mode: 'oauth',
+      accessToken: trimmedAccess,
+      refreshToken: params.refreshToken?.trim() || null,
+      expiresAt: Date.now() + (params.expiresInSeconds ?? 3600) * 1000,
+      scope: GOOGLE_DRIVE_SCOPE,
+      email,
+      clientId: params.clientId?.trim() || undefined,
+      clientSecret: params.clientSecret?.trim() || undefined,
+    };
+    saveGoogleAuthSession(session);
+    set((state) => ({
+      driveStatus: {
+        ...state.driveStatus,
+        connected: true,
+        mode: 'oauth',
+        email: email ?? 'Google Drive OAuth 연결됨',
+        syncState: state.driveStatus.isOnline ? 'synced' : 'offline',
+        errorMessage: null,
+      },
+    }));
+    await get().refreshDriveProjectList();
+  },
+
+  connectDemoCloudDrive: async () => {
+    const demoSession: GoogleAuthSession = {
+      mode: 'demo',
+      accessToken: 'demo-access-token',
+      refreshToken: 'demo-refresh-token',
+      expiresAt: Date.now() + 86400 * 1000,
+      scope: GOOGLE_DRIVE_SCOPE,
+      email: 'writer.ulysses@gmail.com',
+    };
+    saveGoogleAuthSession(demoSession);
+    set((state) => ({
+      driveStatus: {
+        ...state.driveStatus,
+        connected: true,
+        mode: 'demo',
+        email: 'writer.ulysses@gmail.com',
+        syncState: state.driveStatus.isOnline ? 'synced' : 'offline',
+        errorMessage: null,
+      },
+    }));
+    const list = await get().refreshDriveProjectList();
+    if (list.length > 0 && !get().driveMapping) {
+      await get().openDriveProject(list[0]);
+    }
+  },
+
+  disconnectGoogleDrive: () => {
+    if (syncDebounceTimer) {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+    clearGoogleAuthSession();
+    set((state) => ({
+      driveStatus: {
+        ...state.driveStatus,
+        connected: false,
+        mode: 'local',
+        email: null,
+        syncState: 'offline',
+        errorMessage: null,
+      },
+    }));
+  },
+
+  refreshDriveProjectList: async () => {
+    const client = get().getDriveClient();
+    if (!client) return [];
+
+    set({ isLoadingDriveProjects: true });
+    try {
+      const projects = await client.listScrivProjects();
+      set({
+        availableDriveProjects: projects,
+        isLoadingDriveProjects: false,
+      });
+      return projects;
+    } catch (err) {
+      set((s) => ({
+        isLoadingDriveProjects: false,
+        driveStatus: {
+          ...s.driveStatus,
+          errorMessage:
+            err instanceof Error
+              ? err.message
+              : '.scriv 목록을 불러오지 못했습니다.',
+        },
+      }));
+      return [];
+    }
+  },
+
+  openDriveProject: async (folder) => {
+    const projectKey = `project:${folder.id}`;
+    const state = get();
+
+    // Flush current project dirty queue before switching projects if possible
+    if (
+      state.driveStatus.connected &&
+      state.driveStatus.isOnline &&
+      !state.activeConflict &&
+      countDirtyItems(state.syncItems) > 0
+    ) {
+      await get().flushSyncQueue();
+    }
+
+    const client = get().getDriveClient();
+    if (!client || !get().driveStatus.isOnline) {
+      // Offline fallback: open from IndexedDB cache if previously cached
+      const cached = await loadCachedProject(projectKey);
+      if (!cached || !cached.rawScrivxXml || !cached.rawFiles) {
+        throw new Error(
+          '오프라인 상태이며 로컬 캐시에 저장된 프로젝트 데이터가 없습니다.'
+        );
+      }
+      const parsed = hydrateBundleFromScrivenerFiles(
+        cached.rawScrivxXml,
+        cached.rawFiles
+      );
+      set({
+        projectName: cached.projectName,
+        storageKind: 'gdrive',
+        localProjectRoot: null,
+        driveMapping: cached.driveMapping ?? null,
+        syncItems: cached.syncItems ?? {},
+        activeConflict: null,
+        rawScrivxXml: cached.rawScrivxXml,
+        rawFiles: cached.rawFiles,
+        binder: parsed.binder,
+        documents: parsed.documents,
+        selectedFolderId: parsed.binder[0]?.uuid ?? '',
+        selectedSheetId: findFirstTextSheet(parsed.binder[0])?.uuid ?? null,
+        expandedFolderIds: parsed.binder.slice(0, 2).map((b) => b.uuid),
+        isProjectExplorerOpen: false,
+      });
+      return;
+    }
+
+    set((s) => ({
+      driveStatus: {
+        ...s.driveStatus,
+        syncState: 'syncing',
+        errorMessage: null,
+      },
+    }));
+
+    const loaded = await openScrivProjectFromDrive(client, folder);
+    const firstRoot = loaded.binder[0];
+    const firstSheet = firstRoot ? findFirstTextSheet(firstRoot) : null;
+
+    set((s) => ({
+      projectName: loaded.mapping.projectName,
+      storageKind: 'gdrive',
+      localProjectRoot: null,
+      driveMapping: loaded.mapping,
+      syncItems: loaded.syncItems,
+      activeConflict: null,
+      rawScrivxXml: loaded.rawScrivxXml,
+      rawFiles: loaded.rawFiles,
+      binder: loaded.binder,
+      documents: loaded.documents,
+      selectedFolderId: firstRoot?.uuid ?? '',
+      selectedSheetId: firstSheet?.uuid ?? null,
+      expandedFolderIds: loaded.binder.slice(0, 2).map((b) => b.uuid),
+      isDistractionFree: false,
+      isProjectExplorerOpen: false,
+      driveStatus: {
+        ...s.driveStatus,
+        syncState: 'synced',
+        dirtyCount: 0,
+        lastSyncedAt: new Date().toISOString(),
+        errorMessage: null,
+      },
+    }));
+
+    get().persistSnapshot({ scheduleSync: false });
+  },
+
+  flushSyncQueue: async (forceOverwriteKeys) => {
+    if (isSyncInFlight && !forceOverwriteKeys) return;
+    const state = get();
+    const client = state.getDriveClient();
+    if (
+      !client ||
+      !state.driveMapping ||
+      !state.driveStatus.connected ||
+      !state.driveStatus.isOnline
+    ) {
+      return;
+    }
+
+    const dirtyCount = countDirtyItems(state.syncItems);
+    if (dirtyCount === 0) return;
+
+    if (syncDebounceTimer) {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+
+    isSyncInFlight = true;
+    set((s) => ({
+      driveStatus: {
+        ...s.driveStatus,
+        syncState: 'syncing',
+        errorMessage: null,
+      },
+    }));
+
+    try {
+      const result = await syncDirtyItemsToDrive({
+        client,
+        mapping: state.driveMapping,
+        binder: state.binder,
+        rawScrivxXml: state.rawScrivxXml,
+        rawFiles: state.rawFiles,
+        syncItems: state.syncItems,
+        forceOverwriteKeys,
+      });
+
+      if (result.status === 'conflict') {
+        const remainingDirty = countDirtyItems(result.syncItems);
+        set((s) => ({
+          driveMapping: result.mapping,
+          syncItems: result.syncItems,
+          activeConflict: result.conflict,
+          driveStatus: {
+            ...s.driveStatus,
+            dirtyCount: remainingDirty,
+            syncState: 'conflict',
+          },
+        }));
+        get().persistSnapshot({ scheduleSync: false });
+        return;
+      }
+
+      const remainingDirty = countDirtyItems(result.syncItems);
+      set((s) => ({
+        driveMapping: result.mapping,
+        syncItems: result.syncItems,
+        activeConflict: null,
+        ...(result.backedUpScrivxFileName
+          ? { lastBackupScrivxName: result.backedUpScrivxFileName }
+          : {}),
+        driveStatus: {
+          ...s.driveStatus,
+          dirtyCount: remainingDirty,
+          syncState: remainingDirty > 0 ? 'pending' : 'synced',
+          lastSyncedAt: new Date().toISOString(),
+          errorMessage: null,
+        },
+      }));
+      get().persistSnapshot({ scheduleSync: false });
+    } catch (err) {
+      set((s) => ({
+        driveStatus: {
+          ...s.driveStatus,
+          syncState: 'error',
+          errorMessage:
+            err instanceof Error
+              ? err.message
+              : '동기화 중 네트워크 오류가 발생했습니다.',
+        },
+      }));
+    } finally {
+      isSyncInFlight = false;
+    }
+  },
+
+  syncNow: async () => {
+    const state = get();
+    await state.flushToLocalIndexedDbNow();
+
+    if (state.storageKind === 'local' && state.localProjectRoot) {
+      const provider = resolveLocalStorageProvider();
+      await enqueueLocalDiskIo(async () => {
+        await provider.writeScrivx(state.localProjectRoot!, state.rawScrivxXml, {
+          createBackup: false,
+        });
+      });
+      set((s) => ({
+        driveStatus: {
+          ...s.driveStatus,
+          syncState: 'synced',
+          dirtyCount: 0,
+          lastSyncedAt: new Date().toISOString(),
+          errorMessage: null,
+        },
+      }));
+      return;
+    }
+
+    if (!state.driveStatus.connected || !state.driveStatus.isOnline) {
+      return;
+    }
+
+    if (countDirtyItems(state.syncItems) > 0) {
+      await get().flushSyncQueue();
+      return;
+    }
+
+    const client = state.getDriveClient();
+    if (!client || !state.driveMapping) return;
+
+    set((s) => ({
+      driveStatus: {
+        ...s.driveStatus,
+        syncState: 'syncing',
+        errorMessage: null,
+      },
+    }));
+
+    try {
+      await client.getFileMetadata(state.driveMapping.scrivxFileId);
+      set((s) => ({
+        driveStatus: {
+          ...s.driveStatus,
+          syncState: 'synced',
+          lastSyncedAt: new Date().toISOString(),
+          errorMessage: null,
+        },
+      }));
+    } catch (err) {
+      set((s) => ({
+        driveStatus: {
+          ...s.driveStatus,
+          syncState: 'error',
+          errorMessage:
+            err instanceof Error
+              ? err.message
+              : '수동 동기화 확인 중 오류가 발생했습니다.',
+        },
+      }));
+    }
+  },
+
+  clearOfflineCache: async () => {
+    if (syncDebounceTimer) {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+    await clearAllOfflineCachesFromDb();
+    set((state) => {
+      const clearedSyncItems: Record<string, SyncItemRecord> = {};
+      for (const [k, item] of Object.entries(state.syncItems)) {
+        clearedSyncItems[k] = {
+          ...item,
+          dirty: false,
+          localModifiedTime: null,
+          requiresBackup: false,
+        };
+      }
+      return {
+        syncItems: clearedSyncItems,
+        activeConflict: null,
+        driveStatus: {
+          ...state.driveStatus,
+          dirtyCount: 0,
+          syncState:
+            state.driveStatus.connected && state.driveStatus.isOnline
+              ? 'synced'
+              : 'offline',
+          errorMessage: null,
+        },
+      };
+    });
+  },
+
+  resolveSyncConflict: async (strategy) => {
+    const state = get();
+    const conflict = state.activeConflict;
+    const client = state.getDriveClient();
+    if (!conflict || !client || !state.driveMapping) return;
+
+    // Option 2: [내 모바일 버전으로 덮어쓰기]
+    if (strategy === 'overwrite-mobile') {
+      set({ activeConflict: null });
+      await get().flushSyncQueue(new Set([conflict.key]));
+      return;
+    }
+
+    // Option 3: [클라우드 버전 불러오기]
+    if (strategy === 'load-cloud') {
+      set((s) => ({
+        driveStatus: { ...s.driveStatus, syncState: 'syncing' },
+      }));
+
+      const [remoteMeta, remoteText] = await Promise.all([
+        client.getFileMetadata(conflict.fileId),
+        client.downloadFileText(conflict.fileId),
+      ]);
+
+      if (conflict.kind === 'scrivx') {
+        const parsedBinder = parseScrivx(remoteText);
+        const nextSyncItems: Record<string, SyncItemRecord> = {
+          ...state.syncItems,
+          __scrivx__: {
+            key: '__scrivx__',
+            kind: 'scrivx',
+            fileId: remoteMeta.id,
+            serverModifiedTime: remoteMeta.modifiedTime,
+            localModifiedTime: null,
+            dirty: false,
+            requiresBackup: false,
+          },
+        };
+        set({
+          rawScrivxXml: remoteText,
+          binder: parsedBinder,
+          driveMapping: {
+            ...state.driveMapping,
+            scrivxModifiedTime: remoteMeta.modifiedTime,
+          },
+          syncItems: nextSyncItems,
+          activeConflict: null,
+        });
+      } else if (conflict.uuid) {
+        const uuid = conflict.uuid.toUpperCase();
+        const existingDoc = state.documents[uuid] ?? {
+          uuid,
+          content: '',
+          synopsis: '',
+          notes: '',
+        };
+        const existingRaw = state.rawFiles[uuid] ?? {
+          contentRtf: '',
+          synopsisTxt: '',
+          notesRtf: '',
+        };
+
+        const nextDoc = { ...existingDoc };
+        const nextRaw = { ...existingRaw };
+        if (conflict.kind === 'content') {
+          nextRaw.contentRtf = remoteText;
+          nextDoc.content = decodeRtfToPlainText(remoteText);
+        } else if (conflict.kind === 'synopsis') {
+          nextRaw.synopsisTxt = remoteText;
+          nextDoc.synopsis = remoteText;
+        } else if (conflict.kind === 'notes') {
+          nextRaw.notesRtf = remoteText;
+          nextDoc.notes = decodeRtfToPlainText(remoteText);
+        }
+
+        const nextSyncItems: Record<string, SyncItemRecord> = {
+          ...state.syncItems,
+          [conflict.key]: {
+            ...state.syncItems[conflict.key],
+            key: conflict.key,
+            kind: conflict.kind,
+            uuid,
+            fileId: remoteMeta.id,
+            serverModifiedTime: remoteMeta.modifiedTime,
+            localModifiedTime: null,
+            dirty: false,
+          },
+        };
+
+        // If __scrivx__ was only touched for Modified timestamp (not structural), clear it too
+        const scrivxItem = nextSyncItems.__scrivx__;
+        if (scrivxItem && scrivxItem.dirty && !scrivxItem.requiresBackup) {
+          nextSyncItems.__scrivx__ = {
+            ...scrivxItem,
+            dirty: false,
+            localModifiedTime: null,
+          };
+        }
+
+        set({
+          rawFiles: { ...state.rawFiles, [uuid]: nextRaw },
+          documents: { ...state.documents, [uuid]: nextDoc },
+          syncItems: nextSyncItems,
+          activeConflict: null,
+        });
+      }
+
+      get().persistSnapshot({ scheduleSync: false });
+      if (countDirtyItems(get().syncItems) > 0) {
+        await get().flushSyncQueue();
+      } else {
+        set((s) => ({
+          driveStatus: {
+            ...s.driveStatus,
+            dirtyCount: 0,
+            syncState: 'synced',
+            lastSyncedAt: new Date().toISOString(),
+          },
+        }));
+      }
+      return;
+    }
+
+    // Option 1 (Recommended): [안전하게 새 파일로 분리 저장 (권장)]
+    // Preserves 100% of BOTH the PC cloud manuscript AND the mobile manuscript by:
+    // - Pulling the latest PC cloud content into the original item
+    // - Creating a new BinderItem `"원래제목 (모바일 사본_날짜)"` (new UUID) at the exact same binder location
+    //   containing the mobile manuscript, then syncing it (with .scrivx rolling backup)!
+    set((s) => ({
+      driveStatus: { ...s.driveStatus, syncState: 'syncing' },
+    }));
+
+    if (conflict.uuid) {
+      const uuid = conflict.uuid.toUpperCase();
+      const origBinderItem = findItemByUuid(state.binder, uuid);
+      const parentFolder = findParentOfItem(state.binder, uuid);
+      const mobileDoc = state.documents[uuid] ?? {
+        uuid,
+        content: '',
+        synopsis: '',
+        notes: '',
+      };
+      const mobileRaw = state.rawFiles[uuid] ?? {
+        contentRtf: encodePlainTextToRtf(mobileDoc.content),
+        synopsisTxt: mobileDoc.synopsis,
+        notesRtf: mobileDoc.notes ? encodePlainTextToRtf(mobileDoc.notes) : '',
+      };
+
+      // Fetch latest cloud file for original UUID + check latest cloud .scrivx so we don't collide on .scrivx
+      const [remoteFileMeta, remoteFileText, remoteScrivxMeta, remoteScrivxXml] =
+        await Promise.all([
+          client.getFileMetadata(conflict.fileId),
+          client.downloadFileText(conflict.fileId),
+          client.getFileMetadata(state.driveMapping.scrivxFileId),
+          client.downloadFileText(state.driveMapping.scrivxFileId),
+        ]);
+
+      const restoredOrigDoc = { ...mobileDoc };
+      const restoredOrigRaw = { ...mobileRaw };
+      if (conflict.kind === 'content') {
+        restoredOrigRaw.contentRtf = remoteFileText;
+        restoredOrigDoc.content = decodeRtfToPlainText(remoteFileText);
+      } else if (conflict.kind === 'synopsis') {
+        restoredOrigRaw.synopsisTxt = remoteFileText;
+        restoredOrigDoc.synopsis = remoteFileText;
+      } else if (conflict.kind === 'notes') {
+        restoredOrigRaw.notesRtf = remoteFileText;
+        restoredOrigDoc.notes = decodeRtfToPlainText(remoteFileText);
+      }
+
+      // Base .scrivx on remote if remote .scrivx was also updated, otherwise local .scrivx
+      const baseXml =
+        remoteScrivxMeta.modifiedTime !==
+        state.syncItems.__scrivx__?.serverModifiedTime
+          ? remoteScrivxXml
+          : state.rawScrivxXml;
+
+      const copyTitle = formatMobileCopyTitle(
+        origBinderItem?.title || '제목 없는 시트'
+      );
+
+      const { xmlContent: forkedXml, createdItem } = addBinderItemInScrivx(
+        baseXml,
+        {
+          parentUuid: parentFolder?.uuid ?? state.binder[0]?.uuid ?? null,
+          type: 'Text',
+          title: copyTitle,
+          insertAfterUuid: uuid,
+        }
+      );
+
+      const forkedUuid = createdItem.uuid;
+      const nextBinder = parseScrivx(forkedXml);
+      const nowIso = new Date().toISOString();
+
+      let nextSyncItems: Record<string, SyncItemRecord> = {
+        ...state.syncItems,
+        [conflict.key]: {
+          ...state.syncItems[conflict.key],
+          key: conflict.key,
+          kind: conflict.kind,
+          uuid,
+          fileId: remoteFileMeta.id,
+          serverModifiedTime: remoteFileMeta.modifiedTime,
+          localModifiedTime: null,
+          dirty: false,
+        },
+        __scrivx__: {
+          key: '__scrivx__',
+          kind: 'scrivx',
+          fileId: state.driveMapping.scrivxFileId,
+          serverModifiedTime: remoteScrivxMeta.modifiedTime,
+          localModifiedTime: nowIso,
+          dirty: true,
+          requiresBackup: true,
+        },
+        [`${forkedUuid}:content`]: {
+          key: `${forkedUuid}:content`,
+          kind: 'content',
+          uuid: forkedUuid,
+          serverModifiedTime: null,
+          localModifiedTime: nowIso,
+          dirty: true,
+        },
+      };
+
+      if (mobileRaw.synopsisTxt) {
+        nextSyncItems = markSyncItemDirty(nextSyncItems, {
+          key: `${forkedUuid}:synopsis`,
+          kind: 'synopsis',
+          uuid: forkedUuid,
+        });
+      }
+      if (mobileRaw.notesRtf) {
+        nextSyncItems = markSyncItemDirty(nextSyncItems, {
+          key: `${forkedUuid}:notes`,
+          kind: 'notes',
+          uuid: forkedUuid,
+        });
+      }
+
+      set({
+        rawScrivxXml: forkedXml,
+        binder: nextBinder,
+        rawFiles: {
+          ...state.rawFiles,
+          [uuid]: restoredOrigRaw,
+          [forkedUuid]: { ...mobileRaw },
+        },
+        documents: {
+          ...state.documents,
+          [uuid]: restoredOrigDoc,
+          [forkedUuid]: {
+            uuid: forkedUuid,
+            content: mobileDoc.content,
+            synopsis: mobileDoc.synopsis,
+            notes: mobileDoc.notes,
+          },
+        },
+        selectedSheetId: forkedUuid,
+        syncItems: nextSyncItems,
+        activeConflict: null,
+      });
+
+      get().persistSnapshot({ scheduleSync: false });
+      await get().flushSyncQueue();
+      return;
+    }
+
+    // If conflict was directly on .scrivx: pull remote .scrivx, fork currently selected/dirty sheet onto it
+    const [remoteScrivxMeta, remoteScrivxXml] = await Promise.all([
+      client.getFileMetadata(conflict.fileId),
+      client.downloadFileText(conflict.fileId),
+    ]);
+    const remoteBinder = parseScrivx(remoteScrivxXml);
+    const activeUuid = state.selectedSheetId;
+    let mergedXml = remoteScrivxXml;
+    const extraRaw: Record<string, RawScrivenerDocFiles> = {};
+    const extraDocs: Record<string, DocumentData> = {};
+    let nextSelectedSheetId = state.selectedSheetId;
+    const nowIso = new Date().toISOString();
+
+    const nextSyncItems: Record<string, SyncItemRecord> = {
+      ...state.syncItems,
+      __scrivx__: {
+        key: '__scrivx__',
+        kind: 'scrivx',
+        fileId: remoteScrivxMeta.id,
+        serverModifiedTime: remoteScrivxMeta.modifiedTime,
+        localModifiedTime: nowIso,
+        dirty: true,
+        requiresBackup: true,
+      },
+    };
+
+    if (activeUuid && state.documents[activeUuid]) {
+      const localItem = findItemByUuid(state.binder, activeUuid);
+      const localParent = findParentOfItem(state.binder, activeUuid);
+      const parentExistsInRemote =
+        localParent && findItemByUuid(remoteBinder, localParent.uuid);
+
+      const { xmlContent, createdItem } = addBinderItemInScrivx(mergedXml, {
+        parentUuid: parentExistsInRemote
+          ? localParent.uuid
+          : remoteBinder[0]?.uuid ?? null,
+        type: 'Text',
+        title: formatMobileCopyTitle(localItem?.title || '모바일 작성 문서'),
+        insertAfterUuid: activeUuid,
+      });
+      mergedXml = xmlContent;
+      nextSelectedSheetId = createdItem.uuid;
+      const localDoc = state.documents[activeUuid];
+      extraDocs[createdItem.uuid] = {
+        ...localDoc,
+        uuid: createdItem.uuid,
+      };
+      extraRaw[createdItem.uuid] = state.rawFiles[activeUuid] ?? {
+        contentRtf: encodePlainTextToRtf(localDoc.content),
+        synopsisTxt: localDoc.synopsis,
+        notesRtf: localDoc.notes ? encodePlainTextToRtf(localDoc.notes) : '',
+      };
+      nextSyncItems[`${createdItem.uuid}:content`] = {
+        key: `${createdItem.uuid}:content`,
+        kind: 'content',
+        uuid: createdItem.uuid,
+        serverModifiedTime: null,
+        localModifiedTime: nowIso,
+        dirty: true,
+      };
+    }
+
+    set({
+      rawScrivxXml: mergedXml,
+      binder: parseScrivx(mergedXml),
+      rawFiles: { ...state.rawFiles, ...extraRaw },
+      documents: { ...state.documents, ...extraDocs },
+      selectedSheetId: nextSelectedSheetId,
+      syncItems: nextSyncItems,
+      activeConflict: null,
+    });
+
+    get().persistSnapshot({ scheduleSync: false });
+    await get().flushSyncQueue();
+  },
+
+  simulateRemoteConflictForDemo: (target = 'sheet') => {
+    const state = get();
+    if (state.driveStatus.mode !== 'demo' || !state.driveMapping) return null;
+
+    if (target === 'scrivx') {
+      const remoteXml = renameBinderItemInScrivx(
+        state.rawScrivxXml,
+        state.binder[0].uuid,
+        '원고 (PC Scrivener에서 수정됨)'
+      );
+      simulateRemotePcEditOnDemoDrive({
+        fileId: state.driveMapping.scrivxFileId,
+        newRawContent: remoteXml,
+      });
+      return state.driveMapping.scrivxFileName;
+    }
+
+    const sheetId = state.selectedSheetId;
+    if (!sheetId) return null;
+    const entry = state.driveMapping.dataFoldersByUuid[sheetId];
+    if (!entry?.contentFileId) return null;
+
+    const currentContent = state.documents[sheetId]?.content ?? '';
+    const pcUpdatedText =
+      currentContent +
+      '\n\n[Windows PC Scrivener에서 방금 추가된 문단: 클라우드 수정 시간 갱신됨]';
+    simulateRemotePcEditOnDemoDrive({
+      fileId: entry.contentFileId,
+      newRawContent: encodePlainTextToRtf(pcUpdatedText),
+    });
+    const item = findItemByUuid(state.binder, sheetId);
+    return item?.title || sheetId;
+  },
+
+  selectFolder: (folderUuid, switchMobilePane = true) => {
+    const state = get();
+    const folder = findItemByUuid(state.binder, folderUuid);
+    if (!folder || folder.type === 'Text') return;
+
+    const hadDirty =
+      state.selectedFolderId !== folderUuid &&
+      countDirtyItems(state.syncItems) > 0;
+
+    const ancestors = getAncestorIds(state.binder, folderUuid) ?? [];
+    const nextExpanded = Array.from(
+      new Set([...state.expandedFolderIds, ...ancestors, folderUuid])
+    );
+
+    let nextSheetId = state.selectedSheetId;
+    if (!nextSheetId || !findItemByUuid(state.binder, nextSheetId)) {
+      nextSheetId = findFirstTextSheet(folder)?.uuid ?? null;
+    }
+
+    set({
+      selectedFolderId: folderUuid,
+      selectedSheetId: nextSheetId,
+      expandedFolderIds: nextExpanded,
+      activeMobilePane: switchMobilePane ? 'sheets' : state.activeMobilePane,
+      isDistractionFree: false,
+    });
+    // Flush dirty files immediately when navigating to another folder/sheet
+    get().persistSnapshot({
+      scheduleSync: false,
+      immediateSync: hadDirty,
+    });
+  },
+
+  selectSheet: (sheetUuid, switchMobilePane = true) => {
+    const state = get();
+    const item = findItemByUuid(state.binder, sheetUuid);
+    if (!item || item.type !== 'Text') return;
+
+    const switchingDocument =
+      state.selectedSheetId !== sheetUuid &&
+      countDirtyItems(state.syncItems) > 0;
+
+    set({
+      selectedSheetId: sheetUuid,
+      activeMobilePane: switchMobilePane ? 'editor' : state.activeMobilePane,
+      isDistractionFree: false,
+    });
+    // Step 5 Section 2.3: Upload dirty files immediately when moving to another document
+    get().persistSnapshot({
+      scheduleSync: false,
+      immediateSync: switchingDocument,
+    });
+  },
+
+  toggleFolderExpand: (folderUuid) => {
+    set((state) => {
+      const exists = state.expandedFolderIds.includes(folderUuid);
+      const next = exists
+        ? state.expandedFolderIds.filter((id) => id !== folderUuid)
+        : [...state.expandedFolderIds, folderUuid];
+      return { expandedFolderIds: next };
+    });
+    get().persistSnapshot({ scheduleSync: false });
+  },
+
+  setMobilePane: (pane) => {
+    set({ activeMobilePane: pane, isDistractionFree: false });
+  },
+
+  toggleSidebarFromEditor: () => {
+    set((state) => {
+      const nextLayout: DesktopLayoutMode =
+        state.desktopLayout === 'three-pane'
+          ? 'two-pane'
+          : state.desktopLayout === 'two-pane'
+            ? 'editor-only'
+            : 'three-pane';
+      return {
+        desktopLayout: nextLayout,
+        activeMobilePane: 'sheets',
+        isDistractionFree: false,
+      };
+    });
+  },
+
+  setDesktopLayout: (mode) => {
+    set({ desktopLayout: mode, isDistractionFree: false });
+  },
+
+  setDistractionFree: (active) => {
+    set((state) => {
+      if (state.isDistractionFree === active) return state;
+      return {
+        isDistractionFree: active,
+      };
+    });
+  },
+
+  toggleInspector: () => {
+    set((state) => ({
+      isInspectorOpen: !state.isInspectorOpen,
+      isDistractionFree: false,
+    }));
+  },
+
+  setInspectorOpen: (open) => {
+    set({ isInspectorOpen: open });
+  },
+
+  setSettingsOpen: (open) => {
+    set({ isSettingsOpen: open });
+  },
+
+  addRootFolder: (title = '새 폴더') => {
+    const state = get();
+    const { xmlContent: nextXml, createdItem } = addBinderItemInScrivx(
+      state.rawScrivxXml,
+      {
+        parentUuid: null,
+        type: 'Folder',
+        title: title.trim() || '새 폴더',
+        insertBeforeTrash: true,
+      }
+    );
+
+    const nextBinder = parseScrivx(nextXml);
+    const nextSyncItems = markSyncItemDirty(state.syncItems, {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: state.driveMapping?.scrivxFileId,
+      requiresBackup: true,
+    });
+
+    set({
+      rawScrivxXml: nextXml,
+      binder: nextBinder,
+      syncItems: nextSyncItems,
+      selectedFolderId: createdItem.uuid,
+      expandedFolderIds: [...state.expandedFolderIds, createdItem.uuid],
+    });
+
+    if (state.storageKind === 'local' && state.localProjectRoot) {
+      const rootPath = state.localProjectRoot;
+      void enqueueLocalDiskIo(async () => {
+        const res = await resolveLocalStorageProvider().writeScrivx(
+          rootPath,
+          nextXml,
+          { createBackup: true }
+        );
+        if (res.backupFileName) {
+          set({ lastBackupScrivxName: res.backupFileName });
+        }
+      });
+    }
+
+    get().persistSnapshot();
+    return createdItem.uuid;
+  },
+
+  addSubfolder: (parentFolderUuid, title = '새 폴더') => {
+    const state = get();
+    if (isInsideTrash(state.binder, parentFolderUuid)) return null;
+
+    const { xmlContent: nextXml, createdItem } = addBinderItemInScrivx(
+      state.rawScrivxXml,
+      {
+        parentUuid: parentFolderUuid,
+        type: 'Folder',
+        title: title.trim() || '새 폴더',
+      }
+    );
+
+    const nextBinder = parseScrivx(nextXml);
+    const nextSyncItems = markSyncItemDirty(state.syncItems, {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: state.driveMapping?.scrivxFileId,
+      requiresBackup: true,
+    });
+
+    set({
+      rawScrivxXml: nextXml,
+      binder: nextBinder,
+      syncItems: nextSyncItems,
+      expandedFolderIds: Array.from(
+        new Set([
+          ...state.expandedFolderIds,
+          parentFolderUuid,
+          createdItem.uuid,
+        ])
+      ),
+    });
+
+    if (state.storageKind === 'local' && state.localProjectRoot) {
+      const rootPath = state.localProjectRoot;
+      void enqueueLocalDiskIo(async () => {
+        const res = await resolveLocalStorageProvider().writeScrivx(
+          rootPath,
+          nextXml,
+          { createBackup: true }
+        );
+        if (res.backupFileName) {
+          set({ lastBackupScrivxName: res.backupFileName });
+        }
+      });
+    }
+
+    get().persistSnapshot();
+    return createdItem.uuid;
+  },
+
+  addTextSheet: (parentFolderUuid, title = '제목 없는 시트') => {
+    const state = get();
+    if (isInsideTrash(state.binder, parentFolderUuid)) return null;
+
+    const { xmlContent: nextXml, createdItem } = addBinderItemInScrivx(
+      state.rawScrivxXml,
+      {
+        parentUuid: parentFolderUuid,
+        type: 'Text',
+        title: title.trim() || '제목 없는 시트',
+      }
+    );
+
+    const emptyRtf = encodePlainTextToRtf('');
+    const newDoc: DocumentData = {
+      uuid: createdItem.uuid,
+      content: '',
+      synopsis: '',
+      notes: '',
+    };
+
+    const nextBinder = parseScrivx(nextXml);
+    let nextSyncItems = markSyncItemDirty(state.syncItems, {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: state.driveMapping?.scrivxFileId,
+      requiresBackup: true,
+    });
+    nextSyncItems = markSyncItemDirty(nextSyncItems, {
+      key: `${createdItem.uuid}:content`,
+      kind: 'content',
+      uuid: createdItem.uuid,
+    });
+
+    set({
+      rawScrivxXml: nextXml,
+      rawFiles: {
+        ...state.rawFiles,
+        [createdItem.uuid]: {
+          contentRtf: emptyRtf,
+          synopsisTxt: '',
+          notesRtf: '',
+        },
+      },
+      binder: nextBinder,
+      documents: {
+        ...state.documents,
+        [createdItem.uuid]: newDoc,
+      },
+      syncItems: nextSyncItems,
+      selectedSheetId: createdItem.uuid,
+      expandedFolderIds: Array.from(
+        new Set([...state.expandedFolderIds, parentFolderUuid])
+      ),
+      isDistractionFree: false,
+    });
+
+    if (state.storageKind === 'local' && state.localProjectRoot) {
+      const rootPath = state.localProjectRoot;
+      const sheetUuid = createdItem.uuid;
+      void enqueueLocalDiskIo(async () => {
+        const provider = resolveLocalStorageProvider();
+        const res = await provider.writeScrivx(rootPath, nextXml, {
+          createBackup: true,
+        });
+        await provider.writeDoc(rootPath, sheetUuid, { contentRtf: emptyRtf });
+        if (res.backupFileName) {
+          set({ lastBackupScrivxName: res.backupFileName });
+        }
+      });
+    }
+
+    get().persistSnapshot();
+    return createdItem.uuid;
+  },
+
+  renameBinderItem: (uuid, newTitle, allowRaw = false) => {
+    const nextValue = allowRaw ? newTitle : newTitle.trim();
+    if (!allowRaw && !nextValue) return;
+
+    const state = get();
+    const nextXml = renameBinderItemInScrivx(
+      state.rawScrivxXml,
+      uuid,
+      nextValue,
+      formatScrivenerTimestamp()
+    );
+    const nextBinder = parseScrivx(nextXml);
+    const nextSyncItems = markSyncItemDirty(state.syncItems, {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: state.driveMapping?.scrivxFileId,
+      requiresBackup: true,
+    });
+
+    set({
+      rawScrivxXml: nextXml,
+      binder: nextBinder,
+      syncItems: nextSyncItems,
+    });
+
+    if (state.storageKind === 'local' && state.localProjectRoot) {
+      const rootPath = state.localProjectRoot;
+      void enqueueLocalDiskIo(async () => {
+        const res = await resolveLocalStorageProvider().writeScrivx(
+          rootPath,
+          nextXml,
+          { createBackup: true }
+        );
+        if (res.backupFileName) {
+          set({ lastBackupScrivxName: res.backupFileName });
+        }
+      });
+    }
+
+    get().persistSnapshot();
+  },
+
+  deleteBinderItem: (uuid) => {
+    const state = get();
+    const target = findItemByUuid(state.binder, uuid);
+    if (!target || isSystemRootFolder(target.type)) return;
+
+    const { xmlContent: nextXml, permanentlyRemovedUuids } =
+      deleteBinderItemInScrivx(state.rawScrivxXml, uuid);
+    const nextBinder = parseScrivx(nextXml);
+
+    const nextDocuments = { ...state.documents };
+    const nextRawFiles = { ...state.rawFiles };
+    const nextSyncItems = markSyncItemDirty(state.syncItems, {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: state.driveMapping?.scrivxFileId,
+      requiresBackup: true,
+    });
+
+    for (const removedId of permanentlyRemovedUuids) {
+      delete nextDocuments[removedId];
+      delete nextRawFiles[removedId];
+      delete nextSyncItems[`${removedId}:content`];
+      delete nextSyncItems[`${removedId}:synopsis`];
+      delete nextSyncItems[`${removedId}:notes`];
+    }
+
+    let nextSelectedFolderId = state.selectedFolderId;
+    const selectedFolderStillExists = findItemByUuid(
+      nextBinder,
+      nextSelectedFolderId
+    );
+    if (
+      !selectedFolderStillExists ||
+      (uuid === state.selectedFolderId &&
+        !isInsideTrash(state.binder, state.selectedFolderId))
+    ) {
+      nextSelectedFolderId = nextBinder[0]?.uuid ?? INITIAL_DRAFT_ID;
+    }
+
+    let nextSelectedSheetId = state.selectedSheetId;
+    if (nextSelectedSheetId) {
+      const sheetStillExists = findItemByUuid(nextBinder, nextSelectedSheetId);
+      const movedSheetIntoTrash =
+        !isInsideTrash(state.binder, nextSelectedSheetId) &&
+        isInsideTrash(nextBinder, nextSelectedSheetId);
+      if (!sheetStillExists || movedSheetIntoTrash) {
+        const activeFolder = findItemByUuid(nextBinder, nextSelectedFolderId);
+        nextSelectedSheetId = activeFolder
+          ? findFirstTextSheet(activeFolder)?.uuid ?? null
+          : null;
+      }
+    }
+
+    set({
+      rawScrivxXml: nextXml,
+      rawFiles: nextRawFiles,
+      binder: nextBinder,
+      documents: nextDocuments,
+      syncItems: nextSyncItems,
+      selectedFolderId: nextSelectedFolderId,
+      selectedSheetId: nextSelectedSheetId,
+    });
+
+    if (state.storageKind === 'local' && state.localProjectRoot) {
+      const rootPath = state.localProjectRoot;
+      const toRemove = [...permanentlyRemovedUuids];
+      void enqueueLocalDiskIo(async () => {
+        const provider = resolveLocalStorageProvider();
+        const res = await provider.writeScrivx(rootPath, nextXml, {
+          createBackup: true,
+        });
+        if (toRemove.length > 0) {
+          await Promise.all(
+            toRemove.map((id) => provider.deleteDoc(rootPath, id))
+          );
+        }
+        if (res.backupFileName) {
+          set({ lastBackupScrivxName: res.backupFileName });
+        }
+      });
+    } else if (
+      permanentlyRemovedUuids.length > 0 &&
+      state.storageKind === 'gdrive' &&
+      state.driveMapping &&
+      state.driveStatus.connected &&
+      state.driveStatus.isOnline
+    ) {
+      const client = get().getDriveClient();
+      if (client) {
+        const gdriveProvider = new GoogleDriveStorageProvider(
+          client,
+          state.driveMapping
+        );
+        const projId = state.driveMapping.projectFolderId;
+        void Promise.all(
+          permanentlyRemovedUuids.map((id) =>
+            gdriveProvider.deleteDoc(projId, id).catch(() => undefined)
+          )
+        );
+      }
+    }
+
+    get().persistSnapshot();
+  },
+
+  moveBinderItem: (uuid, direction) => {
+    const state = get();
+    const nextXml = moveBinderItemInScrivx(state.rawScrivxXml, uuid, direction);
+    const nextBinder = parseScrivx(nextXml);
+    const nextSyncItems = markSyncItemDirty(state.syncItems, {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: state.driveMapping?.scrivxFileId,
+      requiresBackup: true,
+    });
+
+    set({
+      rawScrivxXml: nextXml,
+      binder: nextBinder,
+      syncItems: nextSyncItems,
+    });
+
+    if (state.storageKind === 'local' && state.localProjectRoot) {
+      const rootPath = state.localProjectRoot;
+      void enqueueLocalDiskIo(async () => {
+        const res = await resolveLocalStorageProvider().writeScrivx(
+          rootPath,
+          nextXml,
+          { createBackup: true }
+        );
+        if (res.backupFileName) {
+          set({ lastBackupScrivxName: res.backupFileName });
+        }
+      });
+    }
+
+    get().persistSnapshot();
+  },
+
+  emptyTrash: () => {
+    const state = get();
+    const trash = state.binder.find((i) => i.type === 'TrashFolder');
+    if (!trash || trash.children.length === 0) return;
+
+    const { xmlContent: nextXml, permanentlyRemovedUuids } = emptyTrashInScrivx(
+      state.rawScrivxXml
+    );
+    const nextBinder = parseScrivx(nextXml);
+
+    const nextDocuments = { ...state.documents };
+    const nextRawFiles = { ...state.rawFiles };
+    const nextSyncItems = markSyncItemDirty(state.syncItems, {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: state.driveMapping?.scrivxFileId,
+      requiresBackup: true,
+    });
+
+    for (const id of permanentlyRemovedUuids) {
+      delete nextDocuments[id];
+      delete nextRawFiles[id];
+      delete nextSyncItems[`${id}:content`];
+      delete nextSyncItems[`${id}:synopsis`];
+      delete nextSyncItems[`${id}:notes`];
+    }
+
+    const nextSelectedFolderId = permanentlyRemovedUuids.includes(
+      state.selectedFolderId
+    )
+      ? trash.uuid
+      : state.selectedFolderId;
+    const nextSelectedSheetId =
+      state.selectedSheetId &&
+      permanentlyRemovedUuids.includes(state.selectedSheetId)
+        ? null
+        : state.selectedSheetId;
+
+    set({
+      rawScrivxXml: nextXml,
+      rawFiles: nextRawFiles,
+      binder: nextBinder,
+      documents: nextDocuments,
+      syncItems: nextSyncItems,
+      selectedFolderId: nextSelectedFolderId,
+      selectedSheetId: nextSelectedSheetId,
+    });
+
+    if (state.storageKind === 'local' && state.localProjectRoot) {
+      const rootPath = state.localProjectRoot;
+      const toRemove = [...permanentlyRemovedUuids];
+      void enqueueLocalDiskIo(async () => {
+        const provider = resolveLocalStorageProvider();
+        const res = await provider.writeScrivx(rootPath, nextXml, {
+          createBackup: true,
+        });
+        await Promise.all(
+          toRemove.map((id) => provider.deleteDoc(rootPath, id))
+        );
+        if (res.backupFileName) {
+          set({ lastBackupScrivxName: res.backupFileName });
+        }
+      });
+    } else if (
+      permanentlyRemovedUuids.length > 0 &&
+      state.storageKind === 'gdrive' &&
+      state.driveMapping &&
+      state.driveStatus.connected &&
+      state.driveStatus.isOnline
+    ) {
+      const client = get().getDriveClient();
+      if (client) {
+        const gdriveProvider = new GoogleDriveStorageProvider(
+          client,
+          state.driveMapping
+        );
+        const projId = state.driveMapping.projectFolderId;
+        void Promise.all(
+          permanentlyRemovedUuids.map((id) =>
+            gdriveProvider.deleteDoc(projId, id).catch(() => undefined)
+          )
+        );
+      }
+    }
+
+    get().persistSnapshot();
+  },
+
+  updateSheetContent: (uuid, content) => {
+    let localWritePayload: {
+      rootPath: string;
+      nextXml: string;
+      encodedRtf: string;
+    } | null = null;
+
+    set((state) => {
+      const upperUuid = uuid.toUpperCase();
+      const existingDoc = state.documents[uuid] ?? {
+        uuid,
+        content: '',
+        synopsis: '',
+        notes: '',
+      };
+      const existingRaw = state.rawFiles[uuid] ?? {
+        contentRtf: '',
+        synopsisTxt: existingDoc.synopsis,
+        notesRtf: existingDoc.notes
+          ? encodePlainTextToRtf(existingDoc.notes)
+          : '',
+      };
+
+      const encodedRtf = encodePlainTextToRtf(content);
+      const nextXml = touchBinderItemModifiedInScrivx(state.rawScrivxXml, uuid);
+
+      if (state.storageKind === 'local' && state.localProjectRoot) {
+        localWritePayload = {
+          rootPath: state.localProjectRoot,
+          nextXml,
+          encodedRtf,
+        };
+      }
+
+      let nextSyncItems = markSyncItemDirty(state.syncItems, {
+        key: `${upperUuid}:content`,
+        kind: 'content',
+        uuid: upperUuid,
+        fileId: state.driveMapping?.dataFoldersByUuid[upperUuid]?.contentFileId,
+      });
+      nextSyncItems = markSyncItemDirty(nextSyncItems, {
+        key: '__scrivx__',
+        kind: 'scrivx',
+        fileId: state.driveMapping?.scrivxFileId,
+        requiresBackup: false,
+      });
+
+      return {
+        rawScrivxXml: nextXml,
+        rawFiles: {
+          ...state.rawFiles,
+          [uuid]: {
+            ...existingRaw,
+            contentRtf: encodedRtf,
+          },
+        },
+        documents: {
+          ...state.documents,
+          [uuid]: {
+            ...existingDoc,
+            content,
+          },
+        },
+        binder: touchItemModified(state.binder, uuid),
+        syncItems: nextSyncItems,
+      };
+    });
+
+    if (localWritePayload) {
+      const { rootPath, nextXml, encodedRtf } = localWritePayload as {
+        rootPath: string;
+        nextXml: string;
+        encodedRtf: string;
+      };
+      void enqueueLocalDiskIo(async () => {
+        const provider = resolveLocalStorageProvider();
+        await Promise.all([
+          provider.writeDoc(rootPath, uuid, { contentRtf: encodedRtf }),
+          provider.writeScrivx(rootPath, nextXml, { createBackup: false }),
+        ]);
+      });
+    }
+
+    get().persistSnapshot();
+  },
+
+  updateSheetSynopsis: (uuid, synopsis) => {
+    let localWritePayload: {
+      rootPath: string;
+      nextXml: string;
+    } | null = null;
+
+    set((state) => {
+      const upperUuid = uuid.toUpperCase();
+      const existingDoc = state.documents[uuid] ?? {
+        uuid,
+        content: '',
+        synopsis: '',
+        notes: '',
+      };
+      const existingRaw = state.rawFiles[uuid] ?? {
+        contentRtf: encodePlainTextToRtf(existingDoc.content),
+        synopsisTxt: '',
+        notesRtf: existingDoc.notes
+          ? encodePlainTextToRtf(existingDoc.notes)
+          : '',
+      };
+
+      const nextXml = touchBinderItemModifiedInScrivx(state.rawScrivxXml, uuid);
+
+      if (state.storageKind === 'local' && state.localProjectRoot) {
+        localWritePayload = {
+          rootPath: state.localProjectRoot,
+          nextXml,
+        };
+      }
+
+      let nextSyncItems = markSyncItemDirty(state.syncItems, {
+        key: `${upperUuid}:synopsis`,
+        kind: 'synopsis',
+        uuid: upperUuid,
+        fileId:
+          state.driveMapping?.dataFoldersByUuid[upperUuid]?.synopsisFileId,
+      });
+      nextSyncItems = markSyncItemDirty(nextSyncItems, {
+        key: '__scrivx__',
+        kind: 'scrivx',
+        fileId: state.driveMapping?.scrivxFileId,
+        requiresBackup: false,
+      });
+
+      return {
+        rawScrivxXml: nextXml,
+        rawFiles: {
+          ...state.rawFiles,
+          [uuid]: {
+            ...existingRaw,
+            synopsisTxt: synopsis,
+          },
+        },
+        documents: {
+          ...state.documents,
+          [uuid]: {
+            ...existingDoc,
+            synopsis,
+          },
+        },
+        binder: touchItemModified(state.binder, uuid),
+        syncItems: nextSyncItems,
+      };
+    });
+
+    if (localWritePayload) {
+      const { rootPath, nextXml } = localWritePayload as {
+        rootPath: string;
+        nextXml: string;
+      };
+      void enqueueLocalDiskIo(async () => {
+        const provider = resolveLocalStorageProvider();
+        await Promise.all([
+          provider.writeDoc(rootPath, uuid, { synopsisTxt: synopsis }),
+          provider.writeScrivx(rootPath, nextXml, { createBackup: false }),
+        ]);
+      });
+    }
+
+    get().persistSnapshot();
+  },
+
+  updateSheetNotes: (uuid, notes) => {
+    let localWritePayload: {
+      rootPath: string;
+      nextXml: string;
+      encodedNotesRtf: string;
+    } | null = null;
+
+    set((state) => {
+      const upperUuid = uuid.toUpperCase();
+      const existingDoc = state.documents[uuid] ?? {
+        uuid,
+        content: '',
+        synopsis: '',
+        notes: '',
+      };
+      const existingRaw = state.rawFiles[uuid] ?? {
+        contentRtf: encodePlainTextToRtf(existingDoc.content),
+        synopsisTxt: existingDoc.synopsis,
+        notesRtf: '',
+      };
+
+      const encodedNotesRtf = notes ? encodePlainTextToRtf(notes) : '';
+      const nextXml = touchBinderItemModifiedInScrivx(state.rawScrivxXml, uuid);
+
+      if (state.storageKind === 'local' && state.localProjectRoot) {
+        localWritePayload = {
+          rootPath: state.localProjectRoot,
+          nextXml,
+          encodedNotesRtf,
+        };
+      }
+
+      let nextSyncItems = markSyncItemDirty(state.syncItems, {
+        key: `${upperUuid}:notes`,
+        kind: 'notes',
+        uuid: upperUuid,
+        fileId: state.driveMapping?.dataFoldersByUuid[upperUuid]?.notesFileId,
+      });
+      nextSyncItems = markSyncItemDirty(nextSyncItems, {
+        key: '__scrivx__',
+        kind: 'scrivx',
+        fileId: state.driveMapping?.scrivxFileId,
+        requiresBackup: false,
+      });
+
+      return {
+        rawScrivxXml: nextXml,
+        rawFiles: {
+          ...state.rawFiles,
+          [uuid]: {
+            ...existingRaw,
+            notesRtf: encodedNotesRtf,
+          },
+        },
+        documents: {
+          ...state.documents,
+          [uuid]: {
+            ...existingDoc,
+            notes,
+          },
+        },
+        binder: touchItemModified(state.binder, uuid),
+        syncItems: nextSyncItems,
+      };
+    });
+
+    if (localWritePayload) {
+      const { rootPath, nextXml, encodedNotesRtf } = localWritePayload as {
+        rootPath: string;
+        nextXml: string;
+        encodedNotesRtf: string;
+      };
+      void enqueueLocalDiskIo(async () => {
+        const provider = resolveLocalStorageProvider();
+        await Promise.all([
+          provider.writeDoc(rootPath, uuid, { notesRtf: encodedNotesRtf }),
+          provider.writeScrivx(rootPath, nextXml, { createBackup: false }),
+        ]);
+      });
+    }
+
+    get().persistSnapshot();
+  },
+
+  updateSettings: (partial) => {
+    set((state) => {
+      const next = { ...state.settings, ...partial };
+      void saveSettingsToDb(next);
+      return { settings: next };
+    });
+  },
+
+  cycleCounterMode: () => {
+    const order: EditorSettings['counterMode'][] = [
+      'chars',
+      'charsNoSpace',
+      'words',
+    ];
+    const current = get().settings.counterMode;
+    const nextMode = order[(order.indexOf(current) + 1) % order.length];
+    get().updateSettings({ counterMode: nextMode });
+  },
+
+  toggleDriveConnectionDemo: () => {
+    const state = get();
+    if (state.driveStatus.connected) {
+      state.disconnectGoogleDrive();
+    } else {
+      void state.connectDemoCloudDrive();
+    }
+  },
+}));

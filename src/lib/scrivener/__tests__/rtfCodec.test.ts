@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import {
+  decodeRtfToPlainText,
+  encodePlainTextToRtf,
+} from '../rtfCodec';
+
+describe('Windows Korean RTF <-> Plain Text Codec', () => {
+  it('decodes unsigned RTF Unicode escapes (\\uNNNN?) and strips nested header groups', () => {
+    const sampleRtf =
+      '{\\rtf1\\ansi\\ansicpg949\\uc1\\deff0' +
+      '{\\fonttbl{\\f0\\fnil\\fcharset129 Malgun Gothic;}{\\f1\\fswiss Arial;}}' +
+      '{\\colortbl ;\\red0\\green0\\blue0;}' +
+      '{\\stylesheet{\\s0 Normal;}}' +
+      '{\\info{\\author \\u54861?\\u44600?\\u46041?}}' +
+      '{\\*\\generator Scrivener for Windows 3.1.5;}' +
+      '\\pard\\f0\\fs24 \\u54620?\\u44544? \\u53581?\\u49828?\\u53944?\\par ' +
+      '\\u46160? \\u48264?\\u51704? \\u51460?\\tab \\u53485?}';
+
+    expect(decodeRtfToPlainText(sampleRtf)).toBe('한글 텍스트\n두 번째 줄\t탭');
+  });
+
+  it('decodes negative signed 16-bit RTF Unicode escapes (\\u-NNNN?) and \\uc2 hex fallbacks', () => {
+    // '가' = 44032 -> signed 16-bit: -21504, CP949 fallback: \'b0\'a1
+    // '한' = 54620 -> signed 16-bit: -10916, '?' fallback under \uc1
+    // '글' = 44544 -> signed 16-bit: -20992
+    const signedRtf =
+      '{\\rtf1\\ansi\\ansicpg949\\deff0{\\fonttbl{\\f0\\fnil\\fcharset129 Malgun Gothic;}}' +
+      '\\uc2\\u-21504\\\'b0\\\'a1' +
+      '\\uc1\\u-10916?\\u-20992?!}';
+
+    expect(decodeRtfToPlainText(signedRtf)).toBe('가한글!');
+  });
+
+  it('decodes Windows CP949 / EUC-KR contiguous hex byte sequences (\\\'xx\\\'yy) via TextDecoder("euc-kr")', () => {
+    // EUC-KR / CP949 bytes:
+    // '한글' -> c7 d1 b1 db
+    // '문장' -> b9 ae c0 e5
+    // '안녕하세요!' -> be c8 b3 e7 c7 cf bc bc bf e4 + '!'
+    const cp949Rtf =
+      '{\\rtf1\\ansi\\ansicpg949{\\fonttbl{\\f0\\fnil\\fcharset129 \\\'b8\\\'b6\\\'c0\\\'ba \\\'b0\\\'ed\\\'b5\\\'f1;}}' +
+      '\\f0\\fs24 \\\'c7\\\'d1\\\'b1\\\'db \\\'b9\\\'ae\\\'c0\\\'e5\\line \\\'be\\\'c8\\\'b3\\\'e7\\\'c7\\\'cf\\\'bc\\\'bc\\\'bf\\\'e4!}';
+
+    expect(decodeRtfToPlainText(cp949Rtf)).toBe('한글 문장\n안녕하세요!');
+  });
+
+  it('restores escaped special characters (\\\\, \\{, \\}) and smart punctuation', () => {
+    // Note: the first space after \rdblquote and \emdash terminates the RTF control word;
+    // the second space is literal text space.
+    const specialRtf =
+      '{\\rtf1\\ansi\\uc1\\f0\\fs24 \\{중괄호: \\u51473?\\u44292?\\u54840?\\} \\\\ 백슬래시 \\ldblquote인용\\rdblquote  \\emdash  끝}';
+
+    expect(decodeRtfToPlainText(specialRtf)).toBe(
+      '{중괄호: 중괄호} \\ 백슬래시 “인용” — 끝'
+    );
+  });
+
+  it('encodes Plain Text into Scrivener 3 Windows RTF format with \\uNNNN? and \\par', () => {
+    const plain = '안녕 {세계}\\\n두 번째 줄';
+    const rtf = encodePlainTextToRtf(plain);
+
+    expect(rtf).toContain(
+      '{\\rtf1\\ansi\\ansicpg949\\uc1\\deff0{\\fonttbl{\\f0\\fnil\\fcharset129 Malgun Gothic;}}\\f0\\fs24 '
+    );
+    expect(rtf).toContain('\\u50504?\\u45397? \\{\\u49464?\\u44228?\\}\\\\');
+    expect(rtf).toContain('\\par ');
+    expect(decodeRtfToPlainText(rtf)).toBe(plain);
+  });
+
+  it('maintains 100% lossless round-trip across literary Korean prose, smart quotes, blank lines, and emojis', () => {
+    const complexText = [
+      '“오늘도 서점 문을 열었군요.” — 하진이 조용히 물었다.',
+      '',
+      '경로 예시: C:\\Scrivener\\MyNovel.scriv\\Files\\Data\\{UUID}\\content.rtf',
+      '\t들여쓰기된 문장과 공백 유지  테스트',
+      '별빛 기호: ★ … 『우주 끝의 서점』 🌌',
+    ].join('\n');
+
+    const encoded = encodePlainTextToRtf(complexText);
+    const decoded = decodeRtfToPlainText(encoded);
+
+    expect(decoded).toBe(complexText);
+  });
+});

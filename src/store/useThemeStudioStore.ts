@@ -1,0 +1,271 @@
+import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import {
+  CustomFontMeta,
+  ThemeTypographyPreset,
+  TypographyThemeConfig,
+} from '../types/scrivener';
+import {
+  hydrateCustomFontsOnBoot,
+  importCustomFontFile,
+  removeCustomFont,
+} from '../lib/fonts';
+
+export const ULYSSES_LIGHT_CONFIG: TypographyThemeConfig = {
+  backgroundColor: '#FBFBF9',
+  textColor: '#1D1E20',
+  accentColor: '#007AFF',
+  fontId: 'pretendard',
+  fontSize: 17,
+  lineHeight: 1.85,
+  paragraphSpacing: 14,
+  textIndent: 0,
+  editorPaddingX: 48,
+};
+
+export const ULYSSES_DARK_CONFIG: TypographyThemeConfig = {
+  backgroundColor: '#1B1C1F',
+  textColor: '#E2E4E9',
+  accentColor: '#3898FF',
+  fontId: 'pretendard',
+  fontSize: 17,
+  lineHeight: 1.85,
+  paragraphSpacing: 14,
+  textIndent: 0,
+  editorPaddingX: 48,
+};
+
+export const BUILTIN_PRESETS: ThemeTypographyPreset[] = [
+  {
+    id: 'builtin-ulysses-light',
+    name: '라이트 테마 (Ulysses Light)',
+    isBuiltIn: true,
+    config: ULYSSES_LIGHT_CONFIG,
+  },
+  {
+    id: 'builtin-ulysses-dark',
+    name: '다크 테마 (Ulysses Dark)',
+    isBuiltIn: true,
+    config: ULYSSES_DARK_CONFIG,
+  },
+];
+
+interface ThemeStudioState {
+  activeConfig: TypographyThemeConfig;
+  activePresetId: string | null;
+  customPresets: ThemeTypographyPreset[];
+  customFonts: CustomFontMeta[];
+  fontsHydrated: boolean;
+
+  // Step 4 Writing Focus & Smart Punctuation Toggles
+  smartPunctuation: boolean;
+  typewriterMode: boolean;
+  paragraphFocus: boolean;
+
+  // Config & Preset actions
+  updateConfig: (partial: Partial<TypographyThemeConfig>) => void;
+  applyPreset: (presetId: string) => void;
+  saveCurrentAsNewPreset: (name: string) => ThemeTypographyPreset;
+  overwriteCustomPreset: (presetId: string) => void;
+  renameCustomPreset: (presetId: string, newName: string) => void;
+  deleteCustomPreset: (presetId: string) => void;
+
+  // Step 4 Writing Feature actions
+  setSmartPunctuation: (enabled: boolean) => void;
+  toggleSmartPunctuation: () => void;
+  setTypewriterMode: (enabled: boolean) => void;
+  toggleTypewriterMode: () => void;
+  setParagraphFocus: (enabled: boolean) => void;
+  toggleParagraphFocus: () => void;
+
+  // Custom Font actions
+  hydrateCustomFonts: () => Promise<void>;
+  addCustomFontFromFile: (file: File) => Promise<CustomFontMeta>;
+  deleteCustomFont: (fontId: string) => Promise<void>;
+}
+
+const memoryFallbackStorage = (() => {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+  };
+})();
+
+export const useThemeStudioStore = create<ThemeStudioState>()(
+  persist(
+    (set, get) => ({
+      activeConfig: { ...ULYSSES_LIGHT_CONFIG },
+      activePresetId: 'builtin-ulysses-light',
+      customPresets: [],
+      customFonts: [],
+      fontsHydrated: false,
+
+      smartPunctuation: true,
+      typewriterMode: false,
+      paragraphFocus: false,
+
+      updateConfig: (partial) => {
+        set((state) => ({
+          activeConfig: {
+            ...state.activeConfig,
+            ...partial,
+          },
+        }));
+      },
+
+      applyPreset: (presetId) => {
+        const state = get();
+        const allPresets = [...BUILTIN_PRESETS, ...state.customPresets];
+        const found = allPresets.find((p) => p.id === presetId);
+        if (!found) return;
+
+        set({
+          activeConfig: { ...found.config },
+          activePresetId: found.id,
+        });
+      },
+
+      saveCurrentAsNewPreset: (name) => {
+        const trimmedName = name.trim() || '나만의 조판 프리셋';
+        const id = `preset-${Date.now().toString(36)}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`;
+        const newPreset: ThemeTypographyPreset = {
+          id,
+          name: trimmedName,
+          isBuiltIn: false,
+          config: { ...get().activeConfig },
+          updatedAt: new Date().toISOString(),
+        };
+
+        set((state) => ({
+          customPresets: [...state.customPresets, newPreset],
+          activePresetId: id,
+        }));
+
+        return newPreset;
+      },
+
+      overwriteCustomPreset: (presetId) => {
+        set((state) => ({
+          customPresets: state.customPresets.map((preset) =>
+            preset.id === presetId && !preset.isBuiltIn
+              ? {
+                  ...preset,
+                  config: { ...state.activeConfig },
+                  updatedAt: new Date().toISOString(),
+                }
+              : preset
+          ),
+          activePresetId: presetId,
+        }));
+      },
+
+      renameCustomPreset: (presetId, newName) => {
+        const trimmed = newName.trim();
+        if (!trimmed) return;
+        set((state) => ({
+          customPresets: state.customPresets.map((preset) =>
+            preset.id === presetId && !preset.isBuiltIn
+              ? {
+                  ...preset,
+                  name: trimmed,
+                  updatedAt: new Date().toISOString(),
+                }
+              : preset
+          ),
+        }));
+      },
+
+      deleteCustomPreset: (presetId) => {
+        set((state) => ({
+          customPresets: state.customPresets.filter(
+            (preset) => preset.id !== presetId || preset.isBuiltIn
+          ),
+          activePresetId:
+            state.activePresetId === presetId ? null : state.activePresetId,
+        }));
+      },
+
+      setSmartPunctuation: (enabled) => set({ smartPunctuation: enabled }),
+      toggleSmartPunctuation: () =>
+        set((state) => ({ smartPunctuation: !state.smartPunctuation })),
+
+      setTypewriterMode: (enabled) => set({ typewriterMode: enabled }),
+      toggleTypewriterMode: () =>
+        set((state) => ({ typewriterMode: !state.typewriterMode })),
+
+      setParagraphFocus: (enabled) => set({ paragraphFocus: enabled }),
+      toggleParagraphFocus: () =>
+        set((state) => ({ paragraphFocus: !state.paragraphFocus })),
+
+      hydrateCustomFonts: async () => {
+        const loaded = await hydrateCustomFontsOnBoot();
+        set((state) => {
+          const activeFontId = state.activeConfig.fontId;
+          const isCustomMissing =
+            activeFontId.startsWith('custom-font-') &&
+            !loaded.some((f) => f.id === activeFontId);
+
+          return {
+            customFonts: loaded,
+            fontsHydrated: true,
+            ...(isCustomMissing
+              ? {
+                  activeConfig: {
+                    ...state.activeConfig,
+                    fontId: 'pretendard',
+                  },
+                }
+              : {}),
+          };
+        });
+      },
+
+      addCustomFontFromFile: async (file) => {
+        const meta = await importCustomFontFile(file);
+        set((state) => ({
+          customFonts: [...state.customFonts, meta],
+          activeConfig: {
+            ...state.activeConfig,
+            fontId: meta.id,
+          },
+        }));
+        return meta;
+      },
+
+      deleteCustomFont: async (fontId) => {
+        await removeCustomFont(fontId);
+        set((state) => ({
+          customFonts: state.customFonts.filter((f) => f.id !== fontId),
+          activeConfig:
+            state.activeConfig.fontId === fontId
+              ? { ...state.activeConfig, fontId: 'pretendard' }
+              : state.activeConfig,
+        }));
+      },
+    }),
+    {
+      name: 'scrivapp-theme-studio-v1',
+      storage: createJSONStorage(() =>
+        typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage
+          : memoryFallbackStorage
+      ),
+      partialize: (state) => ({
+        activeConfig: state.activeConfig,
+        activePresetId: state.activePresetId,
+        customPresets: state.customPresets,
+        smartPunctuation: state.smartPunctuation,
+        typewriterMode: state.typewriterMode,
+        paragraphFocus: state.paragraphFocus,
+      }),
+    }
+  )
+);

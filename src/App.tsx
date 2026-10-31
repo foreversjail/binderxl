@@ -1,0 +1,167 @@
+import React, { useEffect, useState } from 'react';
+import { useScrivStore } from './store/useScrivStore';
+import { useThemeStudioStore } from './store/useThemeStudioStore';
+import { applyThemeCssVariables } from './utils/themeCssVars';
+import { useVisualViewport } from './hooks/useVisualViewport';
+import { useSwipeNavigation } from './hooks/useSwipeNavigation';
+import { useAndroidBackNavigation } from './hooks/useAndroidBackNavigation';
+import { useLifecycleEmergencyFlush } from './hooks/useLifecycleEmergencyFlush';
+import { useOAuthDeepLinkListener } from './hooks/useOAuthDeepLinkListener';
+import { LibraryPane } from './components/LibraryPane';
+import { SheetListPane } from './components/SheetListPane';
+import { EditorPane } from './components/EditorPane';
+import { SettingsModal } from './components/SettingsModal';
+import { DriveProjectExplorerModal } from './components/DriveProjectExplorerModal';
+import { ConflictResolutionModal } from './components/ConflictResolutionModal';
+
+function useIsMobileViewport(breakpoint = 768): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < breakpoint : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${breakpoint - 1}px)`);
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, [breakpoint]);
+
+  return isMobile;
+}
+
+export const App: React.FC = () => {
+  const hydrateFromStorage = useScrivStore((s) => s.hydrateFromStorage);
+  const setNetworkOnline = useScrivStore((s) => s.setNetworkOnline);
+  const activeMobilePane = useScrivStore((s) => s.activeMobilePane);
+  const setMobilePane = useScrivStore((s) => s.setMobilePane);
+  const desktopLayout = useScrivStore((s) => s.desktopLayout);
+  const isSettingsOpen = useScrivStore((s) => s.isSettingsOpen);
+  const isProjectExplorerOpen = useScrivStore((s) => s.isProjectExplorerOpen);
+  const activeConflict = useScrivStore((s) => s.activeConflict);
+
+  const activeConfig = useThemeStudioStore((s) => s.activeConfig);
+  const customFonts = useThemeStudioStore((s) => s.customFonts);
+  const hydrateCustomFonts = useThemeStudioStore((s) => s.hydrateCustomFonts);
+
+  const viewport = useVisualViewport();
+  const isMobile = useIsMobileViewport(768);
+
+  // Step 6 Section 2: Android Back Button / Gesture (`[에디터(3단) -> 문서 목록(2단) -> 바인더(1단)]`)
+  useAndroidBackNavigation({ enabled: isMobile });
+
+  // Step 6 Section 2: Emergency Local IndexedDB Flush on App Close / Background
+  useLifecycleEmergencyFlush();
+
+  // Step 7 Section 3.2: Listen for `scrivulysses://oauth/callback` PKCE Deep Link returns
+  useOAuthDeepLinkListener();
+
+  // Hydrate Scrivener offline cache + stored custom .ttf/.otf fonts on app boot
+  useEffect(() => {
+    void hydrateFromStorage();
+    void hydrateCustomFonts();
+  }, [hydrateFromStorage, hydrateCustomFonts]);
+
+  // Listen to browser network connectivity changes for Offline-First automatic sync recovery
+  useEffect(() => {
+    const onOnline = () => setNetworkOnline(true);
+    const onOffline = () => setNetworkOnline(false);
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [setNetworkOnline]);
+
+  // Synchronize all Theme & Typography Studio CSS variables in real time
+  useEffect(() => {
+    applyThemeCssVariables(activeConfig, customFonts);
+  }, [activeConfig, customFonts]);
+
+  const anyModalOpen =
+    isSettingsOpen || isProjectExplorerOpen || Boolean(activeConflict);
+
+  const { activeIndex, dragOffsetPx, isDragging, swipeHandlers } =
+    useSwipeNavigation({
+      activePane: activeMobilePane,
+      onChangePane: setMobilePane,
+      disabled: !isMobile || anyModalOpen,
+    });
+
+  return (
+    <div
+      style={{
+        height: `${viewport.height}px`,
+        transform:
+          viewport.offsetTop > 0
+            ? `translateY(${viewport.offsetTop}px)`
+            : undefined,
+      }}
+      className="relative w-full overflow-hidden bg-[var(--surface-editor)]"
+    >
+      {isMobile ? (
+        /* Mobile 3-Pane Smooth Sliding Drawer Track (Pane 1 -> Pane 2 -> Pane 3) */
+        <div
+          {...swipeHandlers}
+          style={{
+            width: '300%',
+            transform: `translate3d(calc(${-activeIndex * (100 / 3)}% + ${dragOffsetPx}px), 0, 0)`,
+            transition: isDragging
+              ? 'none'
+              : 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+          className="flex h-full will-change-transform"
+        >
+          <div className="h-full w-1/3 shrink-0">
+            <LibraryPane />
+          </div>
+          <div className="h-full w-1/3 shrink-0 border-l border-[var(--divider)] shadow-[-8px_0_24px_rgba(0,0,0,0.04)]">
+            <SheetListPane />
+          </div>
+          <div className="h-full w-1/3 shrink-0 border-l border-[var(--divider)] shadow-[-8px_0_24px_rgba(0,0,0,0.04)]">
+            <EditorPane />
+          </div>
+        </div>
+      ) : (
+        /* Desktop Ulysses 3-Pane Sliding Layout */
+        <div className="flex h-full w-full overflow-hidden">
+          <div
+            className={`h-full shrink-0 overflow-hidden transition-all duration-300 ease-out ${
+              desktopLayout === 'three-pane'
+                ? 'w-[252px] opacity-100 lg:w-[272px]'
+                : 'pointer-events-none w-0 opacity-0'
+            }`}
+          >
+            <div className="h-full w-[252px] lg:w-[272px]">
+              <LibraryPane />
+            </div>
+          </div>
+
+          <div
+            className={`h-full shrink-0 overflow-hidden border-l border-[var(--divider)] transition-all duration-300 ease-out ${
+              desktopLayout !== 'editor-only'
+                ? 'w-[296px] opacity-100 lg:w-[324px]'
+                : 'pointer-events-none w-0 border-l-0 opacity-0'
+            }`}
+          >
+            <div className="h-full w-[296px] lg:w-[324px]">
+              <SheetListPane />
+            </div>
+          </div>
+
+          <div className="h-full min-w-0 flex-1 border-l border-[var(--divider)]">
+            <EditorPane />
+          </div>
+        </div>
+      )}
+
+      <SettingsModal />
+      <DriveProjectExplorerModal />
+      <ConflictResolutionModal />
+    </div>
+  );
+};
+
+export default App;

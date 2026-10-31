@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Step 7 Section 3.2 & 4.1: Android Manifest Permissions & Deep Link Intent Filter
+  Automatically merged / applied to `src-tauri/gen/android/app/src/main/AndroidManifest.xml`
+  for Storage Access Framework (SAF) persistent directory tree read/write and
+  OAuth 2.0 PKCE Deep Link callback (`scrivulysses://oauth/callback`).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
+    <application android:requestLegacyExternalStorage="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <!-- Custom URL Scheme Deep Link for OAuth 2.0 PKCE Callback (scrivulysses://oauth/callback) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="scrivulysses"
+                    android:host="oauth"
+                    android:pathPrefix="/callback" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

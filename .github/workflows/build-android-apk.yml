@@ -1,0 +1,147 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Build & Sign ScrivApp Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 2. Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 3. Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 4. Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: 5. Install Android Platform 35, Build-Tools & NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_HOME=${ANDROID_SDK_ROOT}" >> $GITHUB_ENV
+          echo "NDK_HOME=${ANDROID_SDK_ROOT}/ndk/27.2.12479018" >> $GITHUB_ENV
+
+      - name: 6. Setup Rust Toolchain & Android Targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: 7. Cache Rust Cargo Build Artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: 8. Install NPM Dependencies & Run Tests
+        run: |
+          npm ci
+          npm test
+
+      - name: 9. Initialize Tauri Android Project & Patch AndroidManifest.xml
+        run: |
+          if [ ! -d "src-tauri/gen/android" ]; then
+            npx tauri android init --ci --skip-targets-install
+          fi
+          node scripts/patch-android-manifest.mjs
+
+      - name: 10. Build Tauri Android Release APK (ARM64)
+        env:
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_GOOGLE_OAUTH_REDIRECT_URI: scrivulysses://oauth/callback
+        run: |
+          # If GitHub Secret VITE_GOOGLE_CLIENT_ID is not set, fall back to repository .env value
+          if [ -z "$VITE_GOOGLE_CLIENT_ID" ]; then
+            unset VITE_GOOGLE_CLIENT_ID
+          fi
+          npx tauri android build --apk --target aarch64 --ci
+
+      - name: 11. Zipalign & Sign APK (Ready for Direct Phone Installation)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist-apk
+          BUILD_TOOLS="${ANDROID_SDK_ROOT}/build-tools/35.0.0"
+
+          UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          if [ -z "$UNSIGNED_APK" ]; then
+            echo "APK 파일을 찾지 못했습니다."
+            exit 1
+          fi
+          echo "Found built APK: $UNSIGNED_APK"
+
+          KEYSTORE_FILE="$RUNNER_TEMP/scrivapp-release.jks"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Using production keystore from GitHub Secrets..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            KS_PASS="${ANDROID_KEYSTORE_PASSWORD}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          else
+            echo "Generating self-signed keystore so APK installs directly on Android devices..."
+            KS_PASS="scrivapp1234"
+            KEY_ALIAS="scrivapp"
+            KEY_PASS="scrivapp1234"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$KS_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=ScrivApp, OU=Mobile, O=ScrivApp, L=Seoul, S=Seoul, C=KR"
+          fi
+
+          ALIGNED_APK="$RUNNER_TEMP/ScrivApp-aligned.apk"
+          FINAL_APK="dist-apk/ScrivApp-android-arm64.apk"
+
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE_FILE" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+
+          "$BUILD_TOOLS/apksigner" verify --verbose "$FINAL_APK"
+          ls -lh "$FINAL_APK"
+
+      - name: 12. Upload Signed APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScrivApp-Android-APK
+          path: dist-apk/ScrivApp-android-arm64.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 13. Attach APK to GitHub Release (on v* tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-apk/ScrivApp-android-arm64.apk
+          generate_release_notes: true
