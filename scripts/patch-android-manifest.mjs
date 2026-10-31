@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * Patches Tauri v2's generated `AndroidManifest.xml` idempotently with:
- * 1) Storage permissions (`READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` + `requestLegacyExternalStorage`)
+ * 1) Storage permissions (`READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` / `MANAGE_EXTERNAL_STORAGE` + `requestLegacyExternalStorage`)
  * 2) `android:launchMode="singleTask"` on `.MainActivity` so OAuth callback resumes existing instance
  * 3) Custom Deep Link `<intent-filter>` for `scrivulysses://oauth/callback` (PKCE OAuth 2.0)
+ *    using Tauri's `DEEP LINK PLUGIN` block markers so `tauri-plugin-deep-link`'s `build.rs` does not duplicate it.
  */
 export function patchAndroidManifestContent(xml) {
   let out = xml;
@@ -15,6 +16,7 @@ export function patchAndroidManifestContent(xml) {
   const storagePerms = [
     '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
     '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />',
+    '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />',
   ];
 
   for (const permTag of storagePerms) {
@@ -50,15 +52,16 @@ export function patchAndroidManifestContent(xml) {
   // 4. Inject scrivulysses://oauth/callback intent-filter inside MainActivity if not present
   if (!out.includes('android:scheme="scrivulysses"')) {
     const deepLinkIntentFilter = `
+            <!-- DEEP LINK PLUGIN. AUTO-GENERATED. DO NOT REMOVE. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.action.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="scrivulysses"
-                    android:host="oauth"
-                    android:pathPrefix="/callback" />
-            </intent-filter>`;
+                <data android:scheme="scrivulysses" />
+                <data android:host="oauth" />
+                <data android:pathPrefix="/callback" />
+            </intent-filter>
+            <!-- DEEP LINK PLUGIN. AUTO-GENERATED. DO NOT REMOVE. -->`;
 
     out = out.replace(
       /(<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?)(<\/activity>)/,

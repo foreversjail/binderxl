@@ -28,7 +28,15 @@
     "deep-link": {
       "desktop": {
         "schemes": ["scrivulysses"]
-      }
+      },
+      "mobile": [
+        {
+          "scheme": ["scrivulysses"],
+          "host": "oauth",
+          "pathPrefix": ["/callback"],
+          "appLink": false
+        }
+      ]
     }
   },
   "bundle": {

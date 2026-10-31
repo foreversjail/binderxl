@@ -27,6 +27,7 @@ import {
   InMemoryLocalFsBackend,
   loadRecentLocalProjects,
   LocalFileSystemStorageProvider,
+  normalizePickedAndroidPath,
 } from '../../storage';
 import { decodeRtfToPlainText } from '../rtfCodec';
 import {
@@ -111,6 +112,33 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       expect(
         await disk.exists(`${projectPath}\\Files\\Data\\${newUuid}`)
       ).toBe(false);
+    });
+
+    it('resolves Android SAF external storage .scrivx document URIs to their parent .scriv folder', async () => {
+      const safUri =
+        'content://com.android.externalstorage.documents/document/primary%3ADocuments%2FMyPhoneNovel.scriv%2FMyPhoneNovel.scrivx';
+      expect(normalizePickedAndroidPath(safUri)).toBe(
+        '/storage/emulated/0/Documents/MyPhoneNovel.scriv/MyPhoneNovel.scrivx'
+      );
+
+      const disk = new InMemoryLocalFsBackend();
+      const androidProjectRoot =
+        '/storage/emulated/0/Documents/MyPhoneNovel.scriv';
+      disk.seedProject(
+        androidProjectRoot,
+        'MyPhoneNovel.scrivx',
+        INITIAL_MOCK_SCRIVX_XML,
+        INITIAL_MOCK_RAW_FILES
+      );
+      disk.setNextPickedDirectory(safUri);
+
+      const localProvider = new LocalFileSystemStorageProvider(disk);
+      const picked = await localProvider.pickAndValidateProjectFolder();
+      expect(picked).toEqual({
+        projectRoot: androidProjectRoot,
+        projectName: 'MyPhoneNovel.scriv',
+        scrivxFileName: 'MyPhoneNovel.scrivx',
+      });
     });
 
     it('implements listProjects, readScrivx, writeScrivx, readDoc, writeDoc, and deleteDoc on GoogleDriveStorageProvider', async () => {
@@ -410,18 +438,30 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       container.remove();
     });
 
-    it('registers Tauri v2 dialog, shell, deep-link (scrivulysses://), and full fs permissions in tauri.conf.json & capabilities/default.json', () => {
+    it('registers Tauri v2 dialog, shell, deep-link (desktop + mobile scrivulysses://), and full fs permissions in tauri.conf.json & capabilities/default.json', () => {
       const rootDir = path.resolve(__dirname, '../../../../');
       const tauriConf = JSON.parse(
         fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf-8')
       ) as {
         plugins?: {
-          'deep-link'?: { desktop?: { schemes?: string[] } };
+          'deep-link'?: {
+            desktop?: { schemes?: string[] };
+            mobile?: Array<{
+              scheme?: string[];
+              host?: string;
+              pathPrefix?: string[];
+              appLink?: boolean;
+            }>;
+          };
         };
       };
       expect(tauriConf.plugins?.['deep-link']?.desktop?.schemes).toContain(
         'scrivulysses'
       );
+      expect(tauriConf.plugins?.['deep-link']?.mobile?.[0]?.scheme).toContain(
+        'scrivulysses'
+      );
+      expect(tauriConf.plugins?.['deep-link']?.mobile?.[0]?.host).toBe('oauth');
 
       const cap = JSON.parse(
         fs.readFileSync(
@@ -450,7 +490,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       expect(fs.existsSync(path.join(rootDir, '.env'))).toBe(true);
     });
 
-    it('patches generated AndroidManifest.xml idempotently and configures GitHub Actions Android APK workflow', async () => {
+    it('patches generated AndroidManifest.xml idempotently and configures GitHub Actions Android APK workflow without deprecated setup-android tools package', async () => {
       const rootDir = path.resolve(__dirname, '../../../../');
       const workflowPath = path.join(
         rootDir,
@@ -458,6 +498,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       );
       expect(fs.existsSync(workflowPath)).toBe(true);
       const workflowYaml = fs.readFileSync(workflowPath, 'utf-8');
+      expect(workflowYaml).not.toContain('android-actions/setup-android');
       expect(workflowYaml).toContain('npx tauri android init --ci');
       expect(workflowYaml).toContain(
         'npx tauri android build --apk --target aarch64 --ci'
@@ -495,6 +536,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       const patchedOnce = patchAndroidManifestContent(sampleTauriManifest);
       expect(patchedOnce).toContain('READ_EXTERNAL_STORAGE');
       expect(patchedOnce).toContain('WRITE_EXTERNAL_STORAGE');
+      expect(patchedOnce).toContain('MANAGE_EXTERNAL_STORAGE');
       expect(patchedOnce).toContain('android:requestLegacyExternalStorage="true"');
       expect(patchedOnce).toContain('android:launchMode="singleTask"');
       expect(patchedOnce).toContain('android:scheme="scrivulysses"');

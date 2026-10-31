@@ -34,6 +34,48 @@ export interface LocalFsBackend {
   stat(targetPath: string): Promise<LocalFileStat>;
 }
 
+/**
+ * Converts Android SAF ExternalStorage Document URIs (e.g.
+ * `content://com.android.externalstorage.documents/document/primary%3ADocuments%2FMyBook.scriv%2FMyBook.scrivx`)
+ * or `file://` URIs into standard POSIX paths (`/storage/emulated/0/Documents/MyBook.scriv/MyBook.scrivx`).
+ */
+export function normalizePickedAndroidPath(picked: string): string {
+  const trimmed = picked.trim();
+  if (trimmed.startsWith('file://')) {
+    try {
+      const decoded = decodeURIComponent(trimmed.replace(/^file:\/\//, ''));
+      // On Windows file:///C:/... leaves leading /C:/...
+      return /^\/[A-Za-z]:\//.test(decoded) ? decoded.slice(1) : decoded;
+    } catch {
+      return trimmed.replace(/^file:\/\//, '');
+    }
+  }
+
+  if (trimmed.startsWith('content://com.android.externalstorage.documents/')) {
+    const markerMatch = trimmed.match(/\/(?:document|tree)\/([^?#]+)/);
+    if (markerMatch && markerMatch[1]) {
+      try {
+        const docId = decodeURIComponent(markerMatch[1]);
+        const colonIdx = docId.indexOf(':');
+        if (colonIdx !== -1) {
+          const volume = docId.slice(0, colonIdx);
+          const relPath = docId.slice(colonIdx + 1).replace(/^\/+/, '');
+          if (volume.toLowerCase() === 'primary') {
+            return relPath
+              ? `/storage/emulated/0/${relPath}`
+              : '/storage/emulated/0';
+          }
+          return relPath ? `/storage/${volume}/${relPath}` : `/storage/${volume}`;
+        }
+      } catch {
+        return trimmed;
+      }
+    }
+  }
+
+  return trimmed;
+}
+
 export function joinFsPath(base: string, ...segments: string[]): string {
   const usesBackslash = base.includes('\\') && !base.startsWith('content://');
   const sep = usesBackslash ? '\\' : '/';
@@ -59,7 +101,8 @@ export function dirnameFsPath(targetPath: string): string {
 
 /**
  * Default production Tauri v2 FileSystem & Native Dialog Backend
- * Uses `@tauri-apps/plugin-dialog` (`open({ directory: true, recursive: true })`)
+ * Uses `@tauri-apps/plugin-dialog` (`open({ directory: true, recursive: true })` on desktop,
+ * with automatic fallback to `.scrivx` file picker on Android where `directory: true` throws `FolderPickerNotImplemented`)
  * and `@tauri-apps/plugin-fs` (`readDir`, `readTextFile`, `writeTextFile`, `mkdir`, `remove`, `exists`, `stat`).
  */
 export class TauriPluginFsBackend implements LocalFsBackend {
@@ -67,14 +110,46 @@ export class TauriPluginFsBackend implements LocalFsBackend {
     title = '기기 내 Scrivener (.scriv) 프로젝트 폴더 선택'
   ): Promise<string | null> {
     const { open } = await import('@tauri-apps/plugin-dialog');
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      recursive: true,
-      title,
-    });
-    if (!selected) return null;
-    return Array.isArray(selected) ? selected[0] ?? null : selected;
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        recursive: true,
+        title,
+      });
+      if (!selected) return null;
+      const raw = Array.isArray(selected) ? selected[0] ?? null : selected;
+      return raw ? normalizePickedAndroidPath(raw) : null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/cancelled|canceled/i.test(msg)) {
+        return null;
+      }
+      // On Android, tauri-plugin-dialog throws FolderPickerNotImplemented when directory: true.
+      // Automatically fall back to picking the inner .scrivx file, which validateProjectFolder resolves to its parent .scriv folder.
+      if (/folder picker|not implemented|directory/i.test(msg)) {
+        try {
+          const pickedFile = await open({
+            directory: false,
+            multiple: false,
+            title: '.scriv 폴더 안의 .scrivx 파일을 선택해 주세요',
+          });
+          if (!pickedFile) return null;
+          const rawFile = Array.isArray(pickedFile)
+            ? pickedFile[0] ?? null
+            : pickedFile;
+          return rawFile ? normalizePickedAndroidPath(rawFile) : null;
+        } catch (innerErr) {
+          const innerMsg =
+            innerErr instanceof Error ? innerErr.message : String(innerErr);
+          if (/cancelled|canceled/i.test(innerMsg)) {
+            return null;
+          }
+          throw innerErr;
+        }
+      }
+      throw err;
+    }
   }
 
   async readDir(dirPath: string): Promise<LocalDirEntry[]> {
@@ -320,7 +395,10 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
     projectName: string;
     scrivxFileName: string;
   }> {
-    let projectRoot = selectedPath.replace(/[\\/]+$/, '');
+    let projectRoot = normalizePickedAndroidPath(selectedPath).replace(
+      /[\\/]+$/,
+      ''
+    );
 
     if (projectRoot.toLowerCase().endsWith('.scrivx')) {
       projectRoot = dirnameFsPath(projectRoot);

@@ -27,21 +27,63 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: 3. Setup Java 17 (Temurin)
+      - name: 3. Install Linux Host Dependencies for Tauri CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            unzip \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: 4. Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: 4. Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: 5. Install Android Platform 35, Build-Tools & NDK
+      - name: 5. Configure Android SDK, Platform 35, Build-Tools & NDK
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "ANDROID_HOME=${ANDROID_SDK_ROOT}" >> $GITHUB_ENV
-          echo "NDK_HOME=${ANDROID_SDK_ROOT}/ndk/27.2.12479018" >> $GITHUB_ENV
+          # Use the pre-installed Android SDK on ubuntu-latest directly via cmdline-tools sdkmanager
+          # (avoids requesting the obsolete 'tools' package removed from newer Android SDK repos).
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK root: $SDK_ROOT"
+
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "cmdline-tools not found; bootstrapping official Android commandlinetools-linux..."
+            sudo mkdir -p "$SDK_ROOT/cmdline-tools"
+            sudo chown -R "$USER:$USER" "$SDK_ROOT"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
+            mv /tmp/cmdline-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "Using sdkmanager binary: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018"
+
+          NDK_PATH="$SDK_ROOT/ndk/27.2.12479018"
+          CMDLINE_BIN=$(dirname "$SDKMANAGER")
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "$CMDLINE_BIN" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
       - name: 6. Setup Rust Toolchain & Android Targets
         uses: dtolnay/rust-toolchain@stable
@@ -86,7 +128,7 @@ jobs:
           mkdir -p dist-apk
           BUILD_TOOLS="${ANDROID_SDK_ROOT}/build-tools/35.0.0"
 
-          UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | sort | head -n 1)
           if [ -z "$UNSIGNED_APK" ]; then
             echo "APK 파일을 찾지 못했습니다."
             exit 1
@@ -119,7 +161,7 @@ jobs:
           ALIGNED_APK="$RUNNER_TEMP/ScrivApp-aligned.apk"
           FINAL_APK="dist-apk/ScrivApp-android-arm64.apk"
 
-          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS/zipalign" -f -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE_FILE" \
             --ks-key-alias "$KEY_ALIAS" \
