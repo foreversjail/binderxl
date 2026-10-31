@@ -9,6 +9,8 @@ import {
   MoreHorizontal,
   Trash2,
 } from 'lucide-react';
+import { useLongPress } from '../hooks/useLongPress';
+import { useI18n } from '../lib/i18n';
 import { useScrivStore } from '../store/useScrivStore';
 import { BinderItem, DocumentData } from '../types/scrivener';
 import {
@@ -19,8 +21,8 @@ import {
   getPreviewText,
   getTextStats,
   isInsideTrash,
+  isSystemRootFolder,
 } from '../utils/treeUtils';
-import { useLongPress } from '../hooks/useLongPress';
 import { ItemActionSheet, TextPromptDialog } from './ItemActionDialog';
 
 interface SheetRowProps {
@@ -38,6 +40,7 @@ const SheetRow: React.FC<SheetRowProps> = ({
   onSelect,
   onOpenActions,
 }) => {
+  const { t } = useI18n();
   const { handlers, consumeLongPressFlag } = useLongPress(() => {
     onOpenActions();
   });
@@ -58,14 +61,14 @@ const SheetRow: React.FC<SheetRowProps> = ({
     preview =
       getPreviewText(firstContent) ||
       (item.children.length > 0
-        ? `하위 항목 ${item.children.length}개 포함`
-        : '비어 있는 폴더');
-    subLabel = `시트 ${stats.sheetCount}개 · `;
+        ? t.sheets.containsSubitems(item.children.length)
+        : t.sheets.emptyFolder);
+    subLabel = t.sheets.sheetCountPrefix(stats.sheetCount);
   } else {
     const doc = documents[item.uuid];
     const body = doc?.content ?? '';
     charCount = getTextStats(body).chars;
-    preview = getPreviewText(body) || doc?.synopsis || '본문이 비어 있습니다.';
+    preview = getPreviewText(body) || doc?.synopsis || t.sheets.emptyBodyPreview;
   }
 
   return (
@@ -110,7 +113,7 @@ const SheetRow: React.FC<SheetRowProps> = ({
                 : 'font-medium text-[var(--text-primary)]'
             }`}
           >
-            {item.title || '제목 없음'}
+            {item.title || t.common.untitled}
           </h3>
         </div>
 
@@ -120,14 +123,14 @@ const SheetRow: React.FC<SheetRowProps> = ({
 
         <p className="mt-1.5 text-[11px] tabular-nums text-[var(--text-muted)]">
           {subLabel}
-          {charCount.toLocaleString('ko-KR')}자
+          {t.common.formatCharCount(charCount)}
         </p>
       </div>
 
       {/* Right-side More Menu button with >= 44x44px hit target */}
       <button
         type="button"
-        aria-label={`${item.title} 더보기 메뉴`}
+        aria-label={t.sheets.moreMenuAria(item.title || t.common.untitled)}
         onClick={(e) => {
           e.stopPropagation();
           onOpenActions();
@@ -141,8 +144,12 @@ const SheetRow: React.FC<SheetRowProps> = ({
 };
 
 export const SheetListPane: React.FC = () => {
+  const { t } = useI18n();
   const binder = useScrivStore((s) => s.binder);
   const documents = useScrivStore((s) => s.documents);
+  const storageKind = useScrivStore((s) => s.storageKind);
+  const localProjectRoot = useScrivStore((s) => s.localProjectRoot);
+  const driveMapping = useScrivStore((s) => s.driveMapping);
   const selectedFolderId = useScrivStore((s) => s.selectedFolderId);
   const selectedSheetId = useScrivStore((s) => s.selectedSheetId);
   const selectFolder = useScrivStore((s) => s.selectFolder);
@@ -159,6 +166,9 @@ export const SheetListPane: React.FC = () => {
   const [renameItem, setRenameItem] = useState<BinderItem | null>(null);
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
 
+  const hasOpenProject = Boolean(
+    driveMapping || (storageKind === 'local' && localProjectRoot)
+  );
   const currentFolder =
     findItemByUuid(binder, selectedFolderId) ?? binder[0] ?? null;
   const parentFolder = currentFolder
@@ -167,6 +177,14 @@ export const SheetListPane: React.FC = () => {
   const viewingTrash = currentFolder
     ? isInsideTrash(binder, currentFolder.uuid)
     : false;
+
+  const formatFolderDisplayTitle = (folder: BinderItem | null): string => {
+    if (!folder) return t.sheets.documentListTitle;
+    if (!hasOpenProject && isSystemRootFolder(folder.type)) {
+      return t.library.emptySystemFolderTitle(folder.type, folder.title);
+    }
+    return folder.title;
+  };
 
   const items = currentFolder?.children ?? [];
 
@@ -179,7 +197,7 @@ export const SheetListPane: React.FC = () => {
 
   const handleCreateSheet = () => {
     if (!currentFolder || viewingTrash) return;
-    const newUuid = addTextSheet(currentFolder.uuid, '제목 없는 시트');
+    const newUuid = addTextSheet(currentFolder.uuid, t.common.untitledSheet);
     if (newUuid) {
       selectSheet(newUuid, true);
     }
@@ -194,7 +212,7 @@ export const SheetListPane: React.FC = () => {
           <button
             type="button"
             onClick={() => setMobilePane('library')}
-            aria-label="라이브러리 열기"
+            aria-label={t.sheets.openLibraryAria}
             className="-ml-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] md:hidden dark:hover:bg-white/[0.05]"
           >
             <ChevronLeft className="h-5 w-5" />
@@ -208,11 +226,13 @@ export const SheetListPane: React.FC = () => {
                 className="mb-0.5 inline-flex min-h-[32px] items-center gap-1 rounded-md px-1 text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
               >
                 <CornerLeftUp className="h-3 w-3" />
-                <span className="truncate">{parentFolder.title}</span>
+                <span className="truncate">
+                  {formatFolderDisplayTitle(parentFolder)}
+                </span>
               </button>
             )}
             <h2 className="truncate px-1 text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
-              {currentFolder?.title ?? '문서 목록'}
+              {formatFolderDisplayTitle(currentFolder)}
             </h2>
           </div>
 
@@ -223,7 +243,7 @@ export const SheetListPane: React.FC = () => {
               className="flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-500/10 dark:text-rose-400"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>비우기</span>
+              <span>{t.sheets.emptyTrashButton}</span>
             </button>
           )}
         </div>
@@ -236,13 +256,13 @@ export const SheetListPane: React.FC = () => {
             onClick={handleCreateSheet}
             title={
               viewingTrash
-                ? '휴지통 내부에서는 새 텍스트를 추가할 수 없습니다'
-                : '새 텍스트 추가'
+                ? t.sheets.cannotAddTextInTrash
+                : t.sheets.addNewTextTitle
             }
             className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-black/[0.04] px-3 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.07] active:bg-black/[0.1] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
           >
             <FilePlus2 className="h-4 w-4 text-[var(--accent)]" />
-            <span>+ 새 텍스트</span>
+            <span>{t.sheets.newTextButton}</span>
           </button>
 
           <button
@@ -251,13 +271,13 @@ export const SheetListPane: React.FC = () => {
             onClick={() => setIsNewFolderOpen(true)}
             title={
               viewingTrash
-                ? '휴지통 내부에서는 새 폴더를 추가할 수 없습니다'
-                : '새 폴더 추가'
+                ? t.sheets.cannotAddFolderInTrash
+                : t.sheets.addNewFolderTitle
             }
             className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-black/[0.04] px-3 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.07] active:bg-black/[0.1] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
           >
             <FolderPlus className="h-4 w-4 text-[var(--accent)]" />
-            <span>+ 새 폴더</span>
+            <span>{t.sheets.newFolderButton}</span>
           </button>
         </div>
       </div>
@@ -268,13 +288,12 @@ export const SheetListPane: React.FC = () => {
           <div className="flex h-full flex-col items-center justify-center px-6 text-center">
             <p className="text-sm font-medium text-[var(--text-secondary)]">
               {viewingTrash
-                ? '휴지통이 비어 있습니다'
-                : '이 폴더에 문서가 없습니다'}
+                ? t.sheets.trashIsEmpty
+                : t.sheets.noDocumentsInFolder}
             </p>
             {!viewingTrash && (
               <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                상단의 [+ 새 텍스트] 또는 [+ 새 폴더] 버튼을 눌러 집필을
-                시작하세요.
+                {t.sheets.emptyFolderGuide}
               </p>
             )}
           </div>
@@ -317,9 +336,9 @@ export const SheetListPane: React.FC = () => {
       {/* Rename Modal */}
       <TextPromptDialog
         open={Boolean(renameItem)}
-        title="이름 수정"
+        title={t.sheets.renameItemTitle}
         initialValue={renameItem?.title ?? ''}
-        confirmLabel="저장"
+        confirmLabel={t.common.save}
         onClose={() => setRenameItem(null)}
         onConfirm={(nextTitle) => {
           if (renameItem) {
@@ -331,10 +350,10 @@ export const SheetListPane: React.FC = () => {
       {/* New Subfolder Modal */}
       <TextPromptDialog
         open={isNewFolderOpen}
-        title="새 하위 폴더 추가"
-        placeholder="폴더 이름을 입력하세요"
-        initialValue="새 폴더"
-        confirmLabel="추가"
+        title={t.sheets.addSubfolderTitle}
+        placeholder={t.sheets.folderNamePlaceholder}
+        initialValue={t.common.newFolder}
+        confirmLabel={t.common.add}
         onClose={() => setIsNewFolderOpen(false)}
         onConfirm={(title) => {
           if (currentFolder) {

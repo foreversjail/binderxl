@@ -2,6 +2,11 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import fs from 'node:fs';
 import path from 'node:path';
+import type {
+  EntryMetadata,
+  EntryMetadataWithUri,
+  FsUri,
+} from 'tauri-plugin-android-fs-api';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DriveProjectExplorerModal } from '../../../components/DriveProjectExplorerModal';
 import { LibraryPane } from '../../../components/LibraryPane';
@@ -25,21 +30,303 @@ import {
   stopSilentTokenRefresh,
 } from '../../drive';
 import {
+  AndroidSafApiAdapter,
   clearRecentLocalProjects,
   GoogleDriveStorageProvider,
   InMemoryLocalFsBackend,
+  loadPersistedSafRoots,
   loadRecentLocalProjects,
   LocalFileSystemStorageProvider,
   normalizePickedAndroidPath,
+  TauriPluginFsBackend,
 } from '../../storage';
 import { clearAllOfflineCachesFromDb } from '../../db';
 import { decodeRtfToPlainText } from '../rtfCodec';
 import {
+  setCustomDriveClientForTesting,
   setCustomLocalStorageProviderForTesting,
   useScrivStore,
 } from '../../../store/useScrivStore';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+/**
+ * In-memory Android SAF (`ACTION_OPEN_DOCUMENT_TREE` + `DocumentFile` tree) simulator
+ * that faithfully reproduces Android's `createNewFile` `(1)` suffix behavior on collision
+ * so we verify `TauriPluginFsBackend` overwrites existing files in place via `writeTextFile`.
+ */
+function createMockAndroidSafAdapter() {
+  interface SafNode {
+    uri: FsUri;
+    name: string;
+    kind: 'Dir' | 'File';
+    mimeType: string;
+    parentUri: string | null;
+    content: string;
+    lastModified: Date;
+  }
+
+  const nodes = new Map<string, SafNode>();
+  let nextPickedTreeUri: FsUri | null = null;
+  const persistedUris = new Set<string>();
+  let seq = 1;
+
+  const makeFsUri = (docPath: string, topTreePath: string): FsUri => ({
+    uri: `content://com.android.externalstorage.documents/tree/${encodeURIComponent(
+      `primary:${topTreePath}`
+    )}/document/${encodeURIComponent(`primary:${docPath}`)}`,
+    documentTopTreeUri: `content://com.android.externalstorage.documents/tree/${encodeURIComponent(
+      `primary:${topTreePath}`
+    )}`,
+  });
+
+  const addDir = (
+    docPath: string,
+    topTreePath: string,
+    parentUri: string | null
+  ): FsUri => {
+    const fsUri = makeFsUri(docPath, topTreePath);
+    const parts = docPath.split('/');
+    const name = parts[parts.length - 1] || docPath;
+    nodes.set(fsUri.uri, {
+      uri: fsUri,
+      name,
+      kind: 'Dir',
+      mimeType: 'vnd.android.document/directory',
+      parentUri,
+      content: '',
+      lastModified: new Date(),
+    });
+    return fsUri;
+  };
+
+  const addFile = (
+    docPath: string,
+    topTreePath: string,
+    parentUri: string,
+    mimeType: string,
+    content: string
+  ): FsUri => {
+    const fsUri = makeFsUri(docPath, topTreePath);
+    const parts = docPath.split('/');
+    const name = parts[parts.length - 1] || docPath;
+    nodes.set(fsUri.uri, {
+      uri: fsUri,
+      name,
+      kind: 'File',
+      mimeType,
+      parentUri,
+      content,
+      lastModified: new Date(),
+    });
+    return fsUri;
+  };
+
+  const listChildrenOf = (dirUriStr: string): SafNode[] =>
+    Array.from(nodes.values()).filter((n) => n.parentUri === dirUriStr);
+
+  const adapter: AndroidSafApiAdapter = {
+    isAndroid: () => true,
+    showOpenDirPicker: async () => nextPickedTreeUri,
+    persistPickerUriPermission: async (uri) => {
+      persistedUris.add(uri.uri);
+    },
+    getName: async (uri) => {
+      const n = nodes.get(uri.uri);
+      if (!n) throw new Error(`Missing SAF node: ${uri.uri}`);
+      return n.name;
+    },
+    getMetadata: async (uri): Promise<EntryMetadata> => {
+      const n = nodes.get(uri.uri);
+      if (!n) throw new Error(`Missing SAF node: ${uri.uri}`);
+      if (n.kind === 'Dir') {
+        return { type: 'Dir', name: n.name, lastModified: n.lastModified };
+      }
+      return {
+        type: 'File',
+        name: n.name,
+        lastModified: n.lastModified,
+        byteLength: n.content.length,
+        mimeType: n.mimeType,
+      };
+    },
+    readDir: async (uri): Promise<EntryMetadataWithUri[]> => {
+      const n = nodes.get(uri.uri);
+      if (!n || n.kind !== 'Dir') {
+        throw new Error(`Not a SAF directory: ${uri.uri}`);
+      }
+      return listChildrenOf(uri.uri).map((child) =>
+        child.kind === 'Dir'
+          ? {
+              type: 'Dir',
+              name: child.name,
+              lastModified: child.lastModified,
+              uri: child.uri,
+            }
+          : {
+              type: 'File',
+              name: child.name,
+              lastModified: child.lastModified,
+              byteLength: child.content.length,
+              mimeType: child.mimeType,
+              uri: child.uri,
+            }
+      );
+    },
+    createDir: async (baseDirUri, relativePath) => {
+      const baseNode = nodes.get(baseDirUri.uri);
+      if (!baseNode || baseNode.kind !== 'Dir') {
+        throw new Error(`Invalid SAF base dir: ${baseDirUri.uri}`);
+      }
+      let current: SafNode = baseNode;
+      const segments = relativePath.split('/').filter(Boolean);
+      for (const seg of segments) {
+        const existing: SafNode | undefined = listChildrenOf(current.uri.uri).find(
+          (c) => c.kind === 'Dir' && c.name === seg
+        );
+        if (existing) {
+          current = existing;
+        } else {
+          seq += 1;
+          const childUri: FsUri = {
+            uri: `${current.uri.uri}%2F${encodeURIComponent(seg)}_${seq}`,
+            documentTopTreeUri: baseDirUri.documentTopTreeUri,
+          };
+          const created: SafNode = {
+            uri: childUri,
+            name: seg,
+            kind: 'Dir',
+            mimeType: 'vnd.android.document/directory',
+            parentUri: current.uri.uri,
+            content: '',
+            lastModified: new Date(),
+          };
+          nodes.set(childUri.uri, created);
+          current = created;
+        }
+      }
+      return current.uri;
+    },
+    createNewFile: async (baseDirUri, relativePath, mimeType) => {
+      const segments = relativePath.split('/').filter(Boolean);
+      const rawName = segments.pop()!;
+      const dirUri =
+        segments.length > 0
+          ? await adapter.createDir(baseDirUri, segments.join('/'))
+          : baseDirUri;
+
+      // Reproduce Android SAF DocumentFile.createFile duplicate suffix behavior `(1)`!
+      const siblings = listChildrenOf(dirUri.uri);
+      const finalName = siblings.some((s) => s.name === rawName)
+        ? `${rawName} (1)`
+        : rawName;
+
+      seq += 1;
+      const fileUri: FsUri = {
+        uri: `${dirUri.uri}%2F${encodeURIComponent(finalName)}_${seq}`,
+        documentTopTreeUri: baseDirUri.documentTopTreeUri,
+      };
+      nodes.set(fileUri.uri, {
+        uri: fileUri,
+        name: finalName,
+        kind: 'File',
+        mimeType: mimeType ?? 'text/plain',
+        parentUri: dirUri.uri,
+        content: '',
+        lastModified: new Date(),
+      });
+      return fileUri;
+    },
+    readTextFile: async (uri) => {
+      const n = nodes.get(uri.uri);
+      if (!n || n.kind !== 'File') {
+        throw new Error(`Missing SAF file: ${uri.uri}`);
+      }
+      return n.content;
+    },
+    writeTextFile: async (uri, data) => {
+      const n = nodes.get(uri.uri);
+      if (!n || n.kind !== 'File') {
+        throw new Error(`Cannot write non-existent SAF file: ${uri.uri}`);
+      }
+      n.content = data;
+      n.lastModified = new Date();
+    },
+    removeFile: async (uri) => {
+      nodes.delete(uri.uri);
+    },
+    removeDirAll: async (uri) => {
+      const removeRec = (targetUri: string) => {
+        for (const child of listChildrenOf(targetUri)) {
+          removeRec(child.uri.uri);
+        }
+        nodes.delete(targetUri);
+      };
+      removeRec(uri.uri);
+    },
+  };
+
+  return {
+    adapter,
+    persistedUris,
+    setNextPickedTree: (uri: FsUri | null) => {
+      nextPickedTreeUri = uri;
+    },
+    seedEmptyFolder: (topRelPath: string): FsUri =>
+      addDir(topRelPath, topRelPath, null),
+    seedScrivFolder: (topRelPath: string, scrivxName: string): FsUri => {
+      const root = addDir(topRelPath, topRelPath, null);
+      addFile(
+        `${topRelPath}/${scrivxName}`,
+        topRelPath,
+        root.uri,
+        'application/xml',
+        INITIAL_MOCK_SCRIVX_XML
+      );
+      const filesDir = addDir(`${topRelPath}/Files`, topRelPath, root.uri);
+      const dataDir = addDir(
+        `${topRelPath}/Files/Data`,
+        topRelPath,
+        filesDir.uri
+      );
+      for (const [uuid, raw] of Object.entries(INITIAL_MOCK_RAW_FILES)) {
+        const uDir = addDir(
+          `${topRelPath}/Files/Data/${uuid}`,
+          topRelPath,
+          dataDir.uri
+        );
+        if (raw.contentRtf) {
+          addFile(
+            `${topRelPath}/Files/Data/${uuid}/content.rtf`,
+            topRelPath,
+            uDir.uri,
+            'application/rtf',
+            raw.contentRtf
+          );
+        }
+        if (raw.synopsisTxt) {
+          addFile(
+            `${topRelPath}/Files/Data/${uuid}/synopsis.txt`,
+            topRelPath,
+            uDir.uri,
+            'text/plain',
+            raw.synopsisTxt
+          );
+        }
+        if (raw.notesRtf) {
+          addFile(
+            `${topRelPath}/Files/Data/${uuid}/notes.rtf`,
+            topRelPath,
+            uDir.uri,
+            'application/rtf',
+            raw.notesRtf
+          );
+        }
+      }
+      return root;
+    },
+  };
+}
 
 describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct Local .scriv Folder I/O', () => {
   beforeEach(async () => {
@@ -48,6 +335,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
     stopSilentTokenRefresh();
     clearRecentLocalProjects();
     resetDemoDriveCloud();
+    setCustomDriveClientForTesting(null);
     setCustomLocalStorageProviderForTesting(null);
     await useScrivStore.getState().resetToMockProject();
   });
@@ -145,6 +433,81 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       });
     });
 
+    it('opens true Android SAF Folder Picker (showOpenDirPicker), persists URI permissions, overwrites files in place without (1) duplicates, and initializes empty folders', async () => {
+      const mockSaf = createMockAndroidSafAdapter();
+      const seededTree = mockSaf.seedScrivFolder(
+        'Documents/MobileNovel.scriv',
+        'MobileNovel.scrivx'
+      );
+      mockSaf.setNextPickedTree(seededTree);
+
+      const safBackend = new TauriPluginFsBackend(mockSaf.adapter);
+      const safProvider = new LocalFileSystemStorageProvider(safBackend);
+      setCustomLocalStorageProviderForTesting(safProvider);
+
+      // 1) Pick existing .scriv folder on Android SAF -> returns virtual `saf:///Documents/MobileNovel.scriv`
+      const opened = await useScrivStore.getState().pickAndOpenLocalFolder();
+      expect(opened).toBe(true);
+      expect(useScrivStore.getState().storageKind).toBe('local');
+      expect(useScrivStore.getState().localProjectRoot).toBe(
+        'saf:///Documents/MobileNovel.scriv'
+      );
+      expect(mockSaf.persistedUris.has(seededTree.uri)).toBe(true);
+      expect(
+        loadPersistedSafRoots()['saf:///Documents/MobileNovel.scriv']?.uri
+      ).toBe(seededTree.uri);
+
+      // 2) Edit existing sheet twice -> overwrites content.rtf in place (never creates `content.rtf (1)`)
+      const sheetId = useScrivStore.getState().selectedSheetId!;
+      useScrivStore
+        .getState()
+        .updateSheetContent(sheetId, '모바일 SAF 폴더 선택 1차 저장');
+      await useScrivStore.getState().flushLocalDiskWrites();
+      useScrivStore
+        .getState()
+        .updateSheetContent(sheetId, '모바일 SAF 폴더 선택 2차 덮어쓰기');
+      await useScrivStore.getState().flushLocalDiskWrites();
+
+      const uuidEntries = await safBackend.readDir(
+        `saf:///Documents/MobileNovel.scriv/Files/Data/${sheetId}`
+      );
+      expect(
+        uuidEntries.filter((e) => e.name.startsWith('content.rtf'))
+      ).toHaveLength(1);
+      const savedRtf = await safBackend.readTextFile(
+        `saf:///Documents/MobileNovel.scriv/Files/Data/${sheetId}/content.rtf`
+      );
+      expect(decodeRtfToPlainText(savedRtf)).toBe(
+        '모바일 SAF 폴더 선택 2차 덮어쓰기'
+      );
+
+      // 3) Simulate app restart with fresh backend instance -> reopens persisted SAF folder in one tap!
+      const restartedProvider = new LocalFileSystemStorageProvider(
+        new TauriPluginFsBackend(mockSaf.adapter)
+      );
+      setCustomLocalStorageProviderForTesting(restartedProvider);
+      await useScrivStore
+        .getState()
+        .openLocalFolderByPath('saf:///Documents/MobileNovel.scriv');
+      expect(useScrivStore.getState().documents[sheetId].content).toBe(
+        '모바일 SAF 폴더 선택 2차 덮어쓰기'
+      );
+
+      // 4) User picks a brand-new EMPTY folder in Android SAF Folder Picker -> initializes clean .scriv project!
+      const emptyTree = mockSaf.seedEmptyFolder('Download/BrandNewStory.scriv');
+      mockSaf.setNextPickedTree(emptyTree);
+      const openedEmpty = await useScrivStore
+        .getState()
+        .pickAndOpenLocalFolder();
+      expect(openedEmpty).toBe(true);
+      expect(useScrivStore.getState().projectName).toBe('BrandNewStory.scriv');
+      expect(
+        await safBackend.exists(
+          'saf:///Download/BrandNewStory.scriv/BrandNewStory.scrivx'
+        )
+      ).toBe(true);
+    });
+
     it('implements listProjects, readScrivx, writeScrivx, readDoc, writeDoc, and deleteDoc on GoogleDriveStorageProvider', async () => {
       const client = new GoogleDriveApiClient({
         getAccessToken: async () => 'demo-token',
@@ -178,6 +541,89 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       await gdriveProvider.deleteDoc(rootId, testUuid);
       const afterDelete = await gdriveProvider.readDoc(rootId, testUuid);
       expect(afterDelete.contentRtf).toBe('');
+    });
+
+    it('browses Google Drive folders interactively, discovers non-.scriv folders containing .scrivx, and initializes empty Drive folders when selected', async () => {
+      const client = new GoogleDriveApiClient({
+        getAccessToken: async () => 'demo-token',
+        fetchImpl: demoDriveFetch,
+      });
+      setCustomDriveClientForTesting(client);
+
+      // 1) Create a nested folder without `.scriv` suffix containing a `.scrivx` file -> discovered by listScrivProjects!
+      const parentWorkspace = await client.createFolder('집필 작업실', 'root');
+      const customNamedFolder = await client.createFolder(
+        '겨울 정원의 기록',
+        parentWorkspace.id
+      );
+      await client.createMultipartFile({
+        name: '겨울 정원의 기록.scrivx',
+        parentId: customNamedFolder.id,
+        mimeType: 'application/xml',
+        content: INITIAL_MOCK_SCRIVX_XML,
+      });
+
+      const discovered = await client.listScrivProjects();
+      expect(discovered.some((p) => p.id === customNamedFolder.id)).toBe(true);
+
+      // 2) Browse root folders via listDriveFolders -> sees '집필 작업실'
+      const rootFolders = await client.listDriveFolders('root');
+      expect(rootFolders.some((f) => f.id === parentWorkspace.id)).toBe(true);
+      const innerFolders = await client.listDriveFolders(parentWorkspace.id);
+      expect(innerFolders.some((f) => f.id === customNamedFolder.id)).toBe(
+        true
+      );
+
+      // 3) Render DriveProjectExplorerModal, open [+ 드라이브에서 폴더 직접 선택], create/select an empty folder!
+      const emptyCloudFolder = await client.createFolder(
+        '새 클라우드 장편.scriv',
+        parentWorkspace.id
+      );
+      useScrivStore.getState().setProjectExplorerOpen(true);
+
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      await act(async () => {
+        root.render(<DriveProjectExplorerModal />);
+      });
+
+      const openPickerBtn = container.querySelector(
+        '[data-testid="open-gdrive-folder-picker-btn"]'
+      ) as HTMLButtonElement | null;
+      expect(openPickerBtn).not.toBeNull();
+
+      await act(async () => {
+        openPickerBtn!.click();
+      });
+
+      const pickerPanel = container.querySelector(
+        '[data-testid="gdrive-folder-picker-panel"]'
+      );
+      expect(pickerPanel).not.toBeNull();
+      expect(pickerPanel?.textContent).toContain('집필 작업실');
+
+      // Open the newly created empty cloud folder directly -> initializes .scrivx + Files/Data!
+      await act(async () => {
+        await useScrivStore.getState().openDriveProject({
+          id: emptyCloudFolder.id,
+          name: emptyCloudFolder.name,
+        });
+      });
+
+      expect(useScrivStore.getState().storageKind).toBe('gdrive');
+      expect(useScrivStore.getState().projectName).toBe(
+        '새 클라우드 장편.scriv'
+      );
+      expect(useScrivStore.getState().driveMapping?.scrivxFileName).toBe(
+        '새 클라우드 장편.scrivx'
+      );
+
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
     });
   });
 
@@ -488,7 +934,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       container.remove();
     });
 
-    it('registers Tauri v2 dialog, opener (Android/Windows external browser), shell, deep-link (desktop + mobile scrivulysses://), and full fs permissions in tauri.conf.json & capabilities/default.json', () => {
+    it('registers Tauri v2 android-fs SAF Folder Picker, dialog, opener, shell, deep-link, and full fs permissions in tauri.conf.json & capabilities/default.json', () => {
       const rootDir = path.resolve(__dirname, '../../../../');
       const tauriConf = JSON.parse(
         fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf-8')
@@ -513,6 +959,12 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       );
       expect(tauriConf.plugins?.['deep-link']?.mobile?.[0]?.host).toBe('oauth');
 
+      const cargoToml = fs.readFileSync(
+        path.join(rootDir, 'src-tauri/Cargo.toml'),
+        'utf-8'
+      );
+      expect(cargoToml).toContain('tauri-plugin-android-fs = "=30.2.0"');
+
       const cap = JSON.parse(
         fs.readFileSync(
           path.join(rootDir, 'src-tauri/capabilities/default.json'),
@@ -523,6 +975,14 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       };
 
       const requiredPerms = [
+        'android-fs:default',
+        'android-fs:allow-show-open-dir-picker',
+        'android-fs:allow-persist-picker-uri-permission',
+        'android-fs:allow-read-dir',
+        'android-fs:allow-create-dir',
+        'android-fs:allow-create-new-file',
+        'android-fs:allow-read-text-file',
+        'android-fs:allow-write-text-file',
         'dialog:allow-open',
         'opener:default',
         'shell:allow-open',

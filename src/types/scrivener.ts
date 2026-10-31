@@ -137,6 +137,9 @@ export interface CustomFontMeta {
 
 export type CounterMode = 'chars' | 'charsNoSpace' | 'words';
 
+export type AppLocale = 'ko' | 'en';
+export type LanguagePreference = 'system' | AppLocale;
+
 export interface TypographyThemeConfig {
   // Color settings (HEX)
   backgroundColor: string;
@@ -160,8 +163,27 @@ export interface ThemeTypographyPreset {
   updatedAt?: string;
 }
 
+export const DEFAULT_AUTO_SAVE_INTERVAL_SEC = 100;
+export const MIN_AUTO_SAVE_INTERVAL_SEC = 1;
+export const MAX_AUTO_SAVE_INTERVAL_SEC = 3600;
+
+export function normalizeAutoSaveIntervalSec(value: unknown): number {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) {
+    return DEFAULT_AUTO_SAVE_INTERVAL_SEC;
+  }
+  const rounded = Math.round(numeric);
+  return Math.min(
+    MAX_AUTO_SAVE_INTERVAL_SEC,
+    Math.max(MIN_AUTO_SAVE_INTERVAL_SEC, rounded)
+  );
+}
+
 export interface EditorSettings {
   counterMode: CounterMode;
+  autoSaveEnabled: boolean;
+  autoSaveIntervalSec: number;
+  language: LanguagePreference;
 }
 
 export type MobilePane = 'library' | 'sheets' | 'editor';

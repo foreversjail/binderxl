@@ -64,6 +64,7 @@ interface ScrivAppDB extends DBSchema {
 const DB_NAME = 'scrivapp-storage';
 const DB_VERSION = 3;
 export const EMERGENCY_FLUSH_STORAGE_KEY = 'scrivapp-emergency-flush-v1';
+export const EDITOR_SETTINGS_STORAGE_KEY = 'scrivapp-editor-settings-v1';
 
 let dbPromise: Promise<IDBPDatabase<ScrivAppDB>> | null = null;
 let cachedDbInstance: IDBPDatabase<ScrivAppDB> | null = null;
@@ -71,6 +72,7 @@ let cachedDbInstance: IDBPDatabase<ScrivAppDB> | null = null;
 // In-memory fallback for environments without IndexedDB (e.g. headless unit tests)
 const memoryProjects = new Map<string, CachedProjectSnapshot>();
 const memorySyncQueue = new Map<string, StoredSyncQueueRecord>();
+let memorySettings: EditorSettings | undefined;
 
 function isIndexedDbSupported(): boolean {
   return typeof indexedDB !== 'undefined';
@@ -406,18 +408,53 @@ export async function loadDirtySyncQueueFromDb(
   }
 }
 
-export async function loadSavedSettings(): Promise<EditorSettings | undefined> {
-  if (!isIndexedDbSupported()) return undefined;
+function readSettingsFromLocalStorage(): Partial<EditorSettings> | undefined {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(EDITOR_SETTINGS_STORAGE_KEY);
+      if (!raw) return undefined;
+      const parsed = JSON.parse(raw) as Partial<EditorSettings>;
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return undefined;
+}
+
+function writeSettingsToLocalStorage(settings: EditorSettings): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(
+        EDITOR_SETTINGS_STORAGE_KEY,
+        JSON.stringify(settings)
+      );
+    }
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export async function loadSavedSettings(): Promise<Partial<EditorSettings> | undefined> {
+  const localStored = readSettingsFromLocalStorage();
+  if (!isIndexedDbSupported()) {
+    return localStored ?? memorySettings;
+  }
   try {
     const db = await getDb();
-    return await db.get('settings', USER_SETTINGS_KEY);
+    const idbSettings = await db.get('settings', USER_SETTINGS_KEY);
+    return idbSettings ?? localStored ?? memorySettings;
   } catch (err) {
     console.warn('IndexedDB loadSavedSettings fallback:', err);
-    return undefined;
+    return localStored ?? memorySettings;
   }
 }
 
 export async function saveSettingsToDb(settings: EditorSettings): Promise<void> {
+  memorySettings = settings;
+  writeSettingsToLocalStorage(settings);
   if (!isIndexedDbSupported()) return;
   try {
     const db = await getDb();

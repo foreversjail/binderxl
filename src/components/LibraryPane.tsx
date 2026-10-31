@@ -15,6 +15,9 @@ import {
   Smartphone,
   Trash2,
 } from 'lucide-react';
+import { EMPTY_PROJECT_NAME } from '../data/mockScrivenerProject';
+import { useLongPress } from '../hooks/useLongPress';
+import { useI18n } from '../lib/i18n';
 import { useScrivStore } from '../store/useScrivStore';
 import { BinderItem } from '../types/scrivener';
 import {
@@ -23,7 +26,6 @@ import {
   isInsideTrash,
   isSystemRootFolder,
 } from '../utils/treeUtils';
-import { useLongPress } from '../hooks/useLongPress';
 import { ItemActionSheet, TextPromptDialog } from './ItemActionDialog';
 
 /**
@@ -47,6 +49,7 @@ export const GoogleDriveLogoIcon: React.FC<{ className?: string }> = ({
 interface FolderTreeNodeProps {
   item: BinderItem;
   depth: number;
+  hasOpenProject: boolean;
   selectedFolderId: string;
   expandedIds: string[];
   onSelect: (uuid: string) => void;
@@ -57,12 +60,14 @@ interface FolderTreeNodeProps {
 const FolderTreeNode: React.FC<FolderTreeNodeProps> = ({
   item,
   depth,
+  hasOpenProject,
   selectedFolderId,
   expandedIds,
   onSelect,
   onToggleExpand,
   onOpenMenu,
 }) => {
+  const { t } = useI18n();
   const documents = useScrivStore((s) => s.documents);
   const childFolders = item.children.filter((c) => isFolderType(c.type));
   const hasChildFolders = childFolders.length > 0;
@@ -72,6 +77,11 @@ const FolderTreeNode: React.FC<FolderTreeNodeProps> = ({
   const { handlers, consumeLongPressFlag } = useLongPress(() => {
     onOpenMenu(item);
   });
+
+  const displayTitle =
+    !hasOpenProject && isSystemRootFolder(item.type)
+      ? t.library.emptySystemFolderTitle(item.type, item.title)
+      : item.title;
 
   const renderFolderIcon = () => {
     const iconClass = `h-[17px] w-[17px] shrink-0 ${
@@ -120,7 +130,11 @@ const FolderTreeNode: React.FC<FolderTreeNodeProps> = ({
         {hasChildFolders ? (
           <button
             type="button"
-            aria-label={isExpanded ? '하위 폴더 접기' : '하위 폴더 펼치기'}
+            aria-label={
+              isExpanded
+                ? t.library.collapseSubfolders
+                : t.library.expandSubfolders
+            }
             onClick={(e) => {
               e.stopPropagation();
               onToggleExpand(item.uuid);
@@ -139,7 +153,9 @@ const FolderTreeNode: React.FC<FolderTreeNodeProps> = ({
 
         <div className="flex min-w-0 flex-1 items-center gap-2.5 py-2">
           {renderFolderIcon()}
-          <span className="truncate text-[14px] leading-snug">{item.title}</span>
+          <span className="truncate text-[14px] leading-snug">
+            {displayTitle}
+          </span>
         </div>
 
         <div className="flex shrink-0 items-center">
@@ -149,7 +165,7 @@ const FolderTreeNode: React.FC<FolderTreeNodeProps> = ({
           {!isSystemRootFolder(item.type) && (
             <button
               type="button"
-              aria-label="폴더 메뉴"
+              aria-label={t.library.folderMenu}
               onClick={(e) => {
                 e.stopPropagation();
                 onOpenMenu(item);
@@ -169,6 +185,7 @@ const FolderTreeNode: React.FC<FolderTreeNodeProps> = ({
               key={sub.uuid}
               item={sub}
               depth={depth + 1}
+              hasOpenProject={hasOpenProject}
               selectedFolderId={selectedFolderId}
               expandedIds={expandedIds}
               onSelect={onSelect}
@@ -183,6 +200,7 @@ const FolderTreeNode: React.FC<FolderTreeNodeProps> = ({
 };
 
 export const LibraryPane: React.FC = () => {
+  const { t } = useI18n();
   const projectName = useScrivStore((s) => s.projectName);
   const storageKind = useScrivStore((s) => s.storageKind);
   const localProjectRoot = useScrivStore((s) => s.localProjectRoot);
@@ -214,6 +232,13 @@ export const LibraryPane: React.FC = () => {
   const [localError, setLocalError] = useState<string | null>(null);
 
   const rootFolders = binder.filter((item) => isFolderType(item.type));
+  const hasOpenProject = Boolean(
+    driveMapping || (storageKind === 'local' && localProjectRoot)
+  );
+  const displayedProjectTitle =
+    projectName === EMPTY_PROJECT_NAME
+      ? t.library.noProjectOpen
+      : projectName.replace(/\.scriv$/i, '');
 
   const getMoveCapabilities = (item: BinderItem | null) => {
     if (!item) return { canMoveUp: false, canMoveDown: false };
@@ -238,7 +263,7 @@ export const LibraryPane: React.FC = () => {
       await pickAndOpenLocalFolder();
     } catch (err) {
       setLocalError(
-        err instanceof Error ? err.message : '로컬 .scriv 폴더를 열지 못했습니다.'
+        err instanceof Error ? err.message : t.library.openLocalFailed
       );
     }
   };
@@ -249,9 +274,7 @@ export const LibraryPane: React.FC = () => {
       await openLocalFolderByPath(path);
     } catch (err) {
       setLocalError(
-        err instanceof Error
-          ? err.message
-          : '최근 로컬 프로젝트를 다시 열지 못했습니다.'
+        err instanceof Error ? err.message : t.library.reopenRecentFailed
       );
     }
   };
@@ -263,7 +286,7 @@ export const LibraryPane: React.FC = () => {
         <button
           type="button"
           onClick={() => setProjectExplorerOpen(true)}
-          title="프로젝트 전환 (Google Drive 클라우드 / 내 기기 로컬 폴더)"
+          title={t.library.switchProjectTitle}
           className="flex min-h-[58px] w-full flex-col justify-center rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
         >
           <div
@@ -276,7 +299,7 @@ export const LibraryPane: React.FC = () => {
                 <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                 <Smartphone className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                 <span className="truncate font-medium">
-                  내 기기 로컬 모드
+                  {t.library.localMode}
                 </span>
               </>
             ) : isOnlineConnected ? (
@@ -284,7 +307,7 @@ export const LibraryPane: React.FC = () => {
                 <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                 <GoogleDriveLogoIcon className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate font-medium">
-                  {driveStatus.email ?? 'Google Drive 연결됨'}
+                  {driveStatus.email ?? t.library.driveConnected}
                 </span>
               </>
             ) : !driveStatus.connected && !driveMapping ? (
@@ -292,7 +315,7 @@ export const LibraryPane: React.FC = () => {
                 <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-zinc-400" />
                 <GoogleDriveLogoIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
                 <span className="truncate">
-                  Google Drive 미연결 · 프로젝트 열기
+                  {t.library.driveDisconnectedOpen}
                 </span>
               </>
             ) : (
@@ -300,10 +323,7 @@ export const LibraryPane: React.FC = () => {
                 <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-amber-500" />
                 <CloudOff className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                 <span className="truncate">
-                  오프라인 작업 중
-                  {driveStatus.dirtyCount > 0
-                    ? ` (대기 ${driveStatus.dirtyCount}건)`
-                    : ''}
+                  {t.library.workingOffline(driveStatus.dirtyCount)}
                 </span>
               </>
             )}
@@ -311,18 +331,18 @@ export const LibraryPane: React.FC = () => {
 
           <div className="flex w-full items-center justify-between gap-2">
             <h1 className="truncate text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
-              {projectName.replace(/\.scriv$/i, '')}
+              {displayedProjectTitle}
             </h1>
             <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-[var(--text-muted)] dark:bg-white/[0.07]">
               {storageKind === 'local' ? (
                 <>
                   <FolderOpen className="h-3 w-3 text-[var(--accent)]" />
-                  <span>로컬 .scriv</span>
+                  <span>{t.library.localScrivBadge}</span>
                 </>
               ) : (
                 <>
                   <GoogleDriveLogoIcon className="h-3 w-3" />
-                  <span>클라우드</span>
+                  <span>{t.library.cloudBadge}</span>
                 </>
               )}
             </span>
@@ -332,7 +352,7 @@ export const LibraryPane: React.FC = () => {
 
       {/* Scrollable Navigation Area: Cloud/Local Project Sections + Binder Root Folder Tree */}
       <nav
-        aria-label="바인더 폴더 트리"
+        aria-label={t.library.binderTreeAria}
         className="flex-1 space-y-2 overflow-y-auto px-3 py-1.5"
       >
         {/* Step 7 Section 4.2: [클라우드(Google Drive) 프로젝트] & [내 기기(로컬) 프로젝트] */}
@@ -342,7 +362,7 @@ export const LibraryPane: React.FC = () => {
             onClick={() => setIsStorageDrawerExpanded((v) => !v)}
             className="flex min-h-[36px] w-full items-center justify-between px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
-            <span>프로젝트 저장소</span>
+            <span>{t.library.projectStorage}</span>
             <ChevronDown
               className={`h-3.5 w-3.5 transition-transform ${
                 isStorageDrawerExpanded ? 'rotate-180' : ''
@@ -355,7 +375,7 @@ export const LibraryPane: React.FC = () => {
               {/* 1) 클라우드(Google Drive) 프로젝트 */}
               <div className="space-y-1">
                 <p className="px-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
-                  클라우드(Google Drive) 프로젝트
+                  {t.library.cloudProjectSection}
                 </p>
                 {driveStatus.connected ? (
                   <button
@@ -366,7 +386,7 @@ export const LibraryPane: React.FC = () => {
                     <span className="flex min-w-0 items-center gap-2">
                       <GoogleDriveLogoIcon className="h-4 w-4 shrink-0" />
                       <span className="truncate">
-                        {driveStatus.email ?? 'Google Drive .scriv 목록'}
+                        {driveStatus.email ?? t.library.driveScrivListFallback}
                       </span>
                     </span>
                     <Cloud className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
@@ -379,14 +399,14 @@ export const LibraryPane: React.FC = () => {
                         setLocalError(
                           err instanceof Error
                             ? err.message
-                            : 'Google 로그인 실행 실패'
+                            : t.library.googleLoginFailed
                         );
                       });
                     }}
                     className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--surface-editor)] px-3 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--divider)] transition-colors hover:bg-black/[0.03]"
                   >
                     <GoogleDriveLogoIcon className="h-4 w-4 shrink-0" />
-                    <span>Google 계정으로 계속하기</span>
+                    <span>{t.library.continueWithGoogle}</span>
                   </button>
                 )}
               </div>
@@ -394,7 +414,7 @@ export const LibraryPane: React.FC = () => {
               {/* 2) 내 기기(로컬) 프로젝트 */}
               <div className="space-y-1.5 border-t border-[var(--divider)] pt-2">
                 <p className="px-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
-                  내 기기(로컬) 프로젝트
+                  {t.library.localProjectSection}
                 </p>
                 <button
                   type="button"
@@ -402,13 +422,13 @@ export const LibraryPane: React.FC = () => {
                   className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--selection-bg)] px-3 text-xs font-semibold text-[var(--accent)] transition-opacity hover:opacity-90"
                 >
                   <Smartphone className="h-3.5 w-3.5 shrink-0" />
-                  <span>+ 기기에서 .scriv 폴더 열기</span>
+                  <span>{t.library.openLocalScrivButton}</span>
                 </button>
 
                 {recentLocalProjects.length > 0 && (
                   <div className="space-y-1 pt-0.5">
                     <p className="px-1.5 text-[10px] font-medium text-[var(--text-muted)]">
-                      최근 열어본 로컬 프로젝트
+                      {t.library.recentLocalProjects}
                     </p>
                     {recentLocalProjects.slice(0, 3).map((recent) => {
                       const isCurrentLocal =
@@ -453,13 +473,14 @@ export const LibraryPane: React.FC = () => {
         {/* Binder Root Folders */}
         <div className="space-y-0.5 pt-1">
           <p className="px-3 pb-1 pt-0.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-            바인더 라이브러리
+            {t.library.binderLibrary}
           </p>
           {rootFolders.map((folder) => (
             <FolderTreeNode
               key={folder.uuid}
               item={folder}
               depth={0}
+              hasOpenProject={hasOpenProject}
               selectedFolderId={selectedFolderId}
               expandedIds={expandedFolderIds}
               onSelect={(uuid) => selectFolder(uuid, true)}
@@ -478,12 +499,12 @@ export const LibraryPane: React.FC = () => {
           className="flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
         >
           <FolderPlus className="h-4 w-4 text-[var(--accent)]" />
-          <span>새 최상위 폴더</span>
+          <span>{t.library.newRootFolder}</span>
         </button>
 
         <button
           type="button"
-          aria-label="환경설정 열기"
+          aria-label={t.library.openSettingsAria}
           onClick={() => setSettingsOpen(true)}
           className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
         >
@@ -510,9 +531,9 @@ export const LibraryPane: React.FC = () => {
       {/* Rename Folder Modal */}
       <TextPromptDialog
         open={Boolean(renameTarget)}
-        title="폴더 이름 수정"
+        title={t.library.renameFolderTitle}
         initialValue={renameTarget?.title ?? ''}
-        confirmLabel="저장"
+        confirmLabel={t.common.save}
         onClose={() => setRenameTarget(null)}
         onConfirm={(nextTitle) => {
           if (renameTarget) {
@@ -524,10 +545,10 @@ export const LibraryPane: React.FC = () => {
       {/* New Root Folder Modal */}
       <TextPromptDialog
         open={isNewRootOpen}
-        title="새 최상위 폴더 추가"
-        placeholder="폴더 이름을 입력하세요"
-        initialValue="새 폴더"
-        confirmLabel="추가"
+        title={t.library.addNewRootFolderTitle}
+        placeholder={t.library.folderNamePlaceholder}
+        initialValue={t.common.newFolder}
+        confirmLabel={t.common.add}
         onClose={() => setIsNewRootOpen(false)}
         onConfirm={(title) => {
           addRootFolder(title);

@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import {
+  ArrowUp,
   Check,
+  ChevronRight,
+  Folder,
   FolderOpen,
+  FolderPlus,
   FolderSearch,
   KeyRound,
   LogOut,
@@ -12,21 +16,41 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DriveFileMetadata,
   isRealGoogleClientIdConfigured,
   loadSavedGoogleClientId,
   loadSavedGoogleClientSecret,
   saveGoogleOAuthCredentials,
 } from '../lib/drive';
+import { getIntlLocaleTag, useI18n } from '../lib/i18n';
 import { useScrivStore } from '../store/useScrivStore';
 import { GoogleDriveLogoIcon } from './LibraryPane';
+
+interface DriveCrumb {
+  id: string;
+  name: string;
+}
+
+function formatReadableLocalPath(
+  rawPath: string,
+  internalStoragePrefix: string
+): string {
+  if (rawPath.startsWith('saf:///')) {
+    return `${internalStoragePrefix} / ${rawPath.slice('saf:///'.length)}`;
+  }
+  return rawPath;
+}
 
 /**
  * Step 7 Section 3 & Section 5: Commercial Two-Card Project Launcher & Switcher Modal
  * Presents two intuitive large cards on first launch or project switch:
- *  1) [Google Drive 연결하기] — One-click built-in PKCE + Deep Link / Loopback OAuth & cloud `.scriv` list
- *  2) [기기 내부의 .scriv 폴더 열기] — Direct local storage `.scriv` folder picker & recent local projects
+ *  1) [Google Drive 연결하기] — One-click built-in PKCE + Deep Link / Loopback OAuth,
+ *     auto-discovered `.scriv` list, AND interactive Google Drive Folder Picker
+ *  2) [기기 내부의 .scriv 폴더 열기] — Native Folder Picker (Android SAF Tree Picker + Desktop Dialog)
+ *     & one-tap recent local projects
  */
 export const DriveProjectExplorerModal: React.FC = () => {
+  const { locale, t } = useI18n();
   const isOpen = useScrivStore((s) => s.isProjectExplorerOpen);
   const setOpen = useScrivStore((s) => s.setProjectExplorerOpen);
   const storageKind = useScrivStore((s) => s.storageKind);
@@ -40,6 +64,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const availableDriveProjects = useScrivStore((s) => s.availableDriveProjects);
   const isLoadingDriveProjects = useScrivStore((s) => s.isLoadingDriveProjects);
 
+  const getDriveClient = useScrivStore((s) => s.getDriveClient);
   const startOneClickGoogleLogin = useScrivStore(
     (s) => s.startOneClickGoogleLogin
   );
@@ -62,7 +87,145 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const [authClientIdDraft, setAuthClientIdDraft] = useState('');
   const [authClientSecretDraft, setAuthClientSecretDraft] = useState('');
 
+  // Interactive Google Drive Folder Picker State
+  const [showDriveFolderPicker, setShowDriveFolderPicker] = useState(false);
+  const [drivePickerSource, setDrivePickerSource] = useState<
+    'my-drive' | 'shared'
+  >('my-drive');
+  const [driveBreadcrumbs, setDriveBreadcrumbs] = useState<DriveCrumb[]>([
+    { id: 'root', name: 'My Drive' },
+  ]);
+  const [driveSubfolders, setDriveSubfolders] = useState<DriveFileMetadata[]>(
+    []
+  );
+  const [isLoadingSubfolders, setIsLoadingSubfolders] = useState(false);
+  const [showNewDriveFolderForm, setShowNewDriveFolderForm] = useState(false);
+  const [newDriveFolderName, setNewDriveFolderName] = useState('');
+  const [isCreatingDriveFolder, setIsCreatingDriveFolder] = useState(false);
+
   if (!isOpen) return null;
+
+  const formatCrumbDisplayName = (crumb: DriveCrumb): string => {
+    if (crumb.id === 'root') return t.explorer.myDrive;
+    if (crumb.id === 'shared-root') return t.explorer.sharedWithMe;
+    return crumb.name;
+  };
+
+  const currentDriveCrumb =
+    driveBreadcrumbs[driveBreadcrumbs.length - 1] ?? {
+      id: 'root',
+      name: t.explorer.myDrive,
+    };
+  const isAtVirtualRoot =
+    currentDriveCrumb.id === 'root' || currentDriveCrumb.id === 'shared-root';
+
+  const loadDriveFolderLevel = async (
+    targetCrumb: DriveCrumb,
+    nextCrumbs: DriveCrumb[],
+    source: 'my-drive' | 'shared' = drivePickerSource
+  ) => {
+    const client = getDriveClient();
+    if (!client) {
+      setActionError(t.explorer.connectGoogleFirstError);
+      return;
+    }
+    setActionError(null);
+    setIsLoadingSubfolders(true);
+    setDriveBreadcrumbs(nextCrumbs);
+    try {
+      const folders =
+        source === 'shared' && targetCrumb.id === 'shared-root'
+          ? await client.listDriveFolders('root', { sharedWithMe: true })
+          : await client.listDriveFolders(targetCrumb.id);
+      setDriveSubfolders(folders);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : t.explorer.loadFoldersFailedError
+      );
+    } finally {
+      setIsLoadingSubfolders(false);
+    }
+  };
+
+  const handleToggleDriveFolderPicker = async () => {
+    if (showDriveFolderPicker) {
+      setShowDriveFolderPicker(false);
+      setShowNewDriveFolderForm(false);
+      return;
+    }
+    setShowDriveFolderPicker(true);
+    const rootCrumb: DriveCrumb =
+      drivePickerSource === 'shared'
+        ? { id: 'shared-root', name: t.explorer.sharedWithMe }
+        : { id: 'root', name: t.explorer.myDrive };
+    await loadDriveFolderLevel(rootCrumb, [rootCrumb], drivePickerSource);
+  };
+
+  const handleSwitchDriveSource = async (nextSource: 'my-drive' | 'shared') => {
+    setDrivePickerSource(nextSource);
+    setShowNewDriveFolderForm(false);
+    const rootCrumb: DriveCrumb =
+      nextSource === 'shared'
+        ? { id: 'shared-root', name: t.explorer.sharedWithMe }
+        : { id: 'root', name: t.explorer.myDrive };
+    await loadDriveFolderLevel(rootCrumb, [rootCrumb], nextSource);
+  };
+
+  const handleEnterDriveSubfolder = async (folder: DriveFileMetadata) => {
+    const nextCrumb: DriveCrumb = { id: folder.id, name: folder.name };
+    await loadDriveFolderLevel(
+      nextCrumb,
+      [...driveBreadcrumbs, nextCrumb],
+      drivePickerSource
+    );
+  };
+
+  const handleStepUpDriveFolder = async () => {
+    if (driveBreadcrumbs.length <= 1) return;
+    const nextCrumbs = driveBreadcrumbs.slice(0, -1);
+    const parentCrumb = nextCrumbs[nextCrumbs.length - 1];
+    await loadDriveFolderLevel(parentCrumb, nextCrumbs, drivePickerSource);
+  };
+
+  const handleCreateDriveFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newDriveFolderName.trim();
+    if (!trimmed) return;
+    const client = getDriveClient();
+    if (!client) return;
+
+    const parentId =
+      currentDriveCrumb.id === 'shared-root' ? 'root' : currentDriveCrumb.id;
+
+    setActionError(null);
+    setIsCreatingDriveFolder(true);
+    try {
+      const created = await client.createFolder(trimmed, parentId);
+      setNewDriveFolderName('');
+      setShowNewDriveFolderForm(false);
+      const createdCrumb: DriveCrumb = { id: created.id, name: created.name };
+      const baseCrumbs =
+        currentDriveCrumb.id === 'shared-root'
+          ? [{ id: 'root', name: t.explorer.myDrive }]
+          : driveBreadcrumbs;
+      setDrivePickerSource('my-drive');
+      await loadDriveFolderLevel(
+        createdCrumb,
+        [...baseCrumbs, createdCrumb],
+        'my-drive'
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : t.explorer.createFolderFailedError
+      );
+    } finally {
+      setIsCreatingDriveFolder(false);
+    }
+  };
 
   const openAuthKeySetupForm = () => {
     const currentId = isRealGoogleClientIdConfigured()
@@ -77,18 +240,14 @@ export const DriveProjectExplorerModal: React.FC = () => {
     setActionError(null);
     if (!isRealGoogleClientIdConfigured()) {
       openAuthKeySetupForm();
-      setActionError(
-        'APK 빌드 시 인증 키(GitHub Secrets)가 포함되지 않았습니다. 아래에 Google Cloud 데스크톱 앱 클라이언트 ID와 보안 비밀번호를 한 번만 입력하면 기기에 저장되어 바로 로그인 창이 열립니다.'
-      );
+      setActionError(t.explorer.missingBuildAuthKeyNotice);
       return;
     }
     try {
       await startOneClickGoogleLogin();
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : 'Google OAuth 로그인 창을 열지 못했습니다.'
+        err instanceof Error ? err.message : t.explorer.openOAuthFailedError
       );
     }
   };
@@ -99,7 +258,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
     const trimmedId = authClientIdDraft.trim();
     const trimmedSecret = authClientSecretDraft.trim();
     if (!trimmedId) {
-      setActionError('클라이언트 ID를 입력해 주세요.');
+      setActionError(t.explorer.enterClientIdError);
       return;
     }
     saveGoogleOAuthCredentials({
@@ -112,9 +271,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
       await startOneClickGoogleLogin();
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : 'Google OAuth 로그인 창을 열지 못했습니다.'
+        err instanceof Error ? err.message : t.explorer.openOAuthFailedError
       );
     }
   };
@@ -132,9 +289,12 @@ export const DriveProjectExplorerModal: React.FC = () => {
     setOpeningId(folder.id);
     try {
       await openDriveProject(folder);
+      setShowDriveFolderPicker(false);
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : '클라우드 프로젝트 열기에 실패했습니다.'
+        err instanceof Error
+          ? err.message
+          : t.explorer.openCloudProjectFailedError
       );
     } finally {
       setOpeningId(null);
@@ -150,7 +310,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
       setActionError(
         err instanceof Error
           ? err.message
-          : '기기 내부 .scriv 폴더를 열지 못했습니다.'
+          : t.explorer.openLocalFolderFailedError
       );
     } finally {
       setIsPickingLocal(false);
@@ -166,7 +326,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
       setActionError(
         err instanceof Error
           ? err.message
-          : '최근 로컬 프로젝트를 다시 열지 못했습니다.'
+          : t.explorer.reopenRecentLocalFailedError
       );
     } finally {
       setOpeningId(null);
@@ -186,7 +346,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="프로젝트 열기 및 저장소 전환"
+        aria-label={t.explorer.dialogAria}
         className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -196,10 +356,10 @@ export const DriveProjectExplorerModal: React.FC = () => {
             <FolderSearch className="h-5 w-5 text-[var(--accent)]" />
             <div>
               <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                Scrivener 프로젝트 열기 · 저장소 선택
+                {t.explorer.headerTitle}
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Google Drive 클라우드 동기화 또는 내 기기 내부 .scriv 폴더 직접 열기
+                {t.explorer.headerSubtitle}
               </p>
             </div>
           </div>
@@ -207,7 +367,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setOpen(false)}
-            aria-label="프로젝트 탐색기 닫기"
+            aria-label={t.explorer.closeAria}
             className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-black/5 dark:hover:bg-white/5"
           >
             <X className="h-4 w-4" />
@@ -229,7 +389,8 @@ export const DriveProjectExplorerModal: React.FC = () => {
             <section
               data-testid="launcher-card-gdrive"
               className={`flex flex-col justify-between rounded-2xl border p-5 transition-all ${
-                storageKind === 'gdrive' && (driveStatus.connected || driveMapping)
+                storageKind === 'gdrive' &&
+                (driveStatus.connected || driveMapping)
                   ? 'border-[var(--accent)]/60 bg-[var(--surface-library)] shadow-sm'
                   : 'border-[var(--divider)] bg-[var(--surface-library)]/70'
               }`}
@@ -243,16 +404,16 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     </span>
                     <div>
                       <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                        Google Drive 연결하기
+                        {t.explorer.connectGoogleCardTitle}
                       </h3>
                       <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
-                        원클릭 OAuth 로그인 및 클라우드 .scriv 목록 불러오기
+                        {t.explorer.connectGoogleCardDesc}
                       </p>
                     </div>
                   </div>
                   {storageKind === 'gdrive' && driveStatus.connected && (
                     <span className="shrink-0 rounded-full bg-[var(--selection-bg)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
-                      클라우드 활성
+                      {t.explorer.cloudActiveBadge}
                     </span>
                   )}
                 </div>
@@ -263,24 +424,28 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
                         {driveStatus.connected
-                          ? driveStatus.email ?? 'Google 계정 연결됨'
-                          : 'Google 계정 미연결'}
+                          ? driveStatus.email ??
+                            t.explorer.googleAccountConnected
+                          : t.explorer.googleAccountDisconnected}
                       </p>
                       <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">
                         {driveStatus.connected
-                          ? 'OAuth 2.0 PKCE + 자동 토큰 갱신(Silent Refresh) 활성'
-                          : '시스템 기본 브라우저로 안전하게 로그인합니다'}
+                          ? t.explorer.pkceActiveHint
+                          : t.explorer.systemBrowserLoginHint}
                       </p>
                     </div>
 
                     {driveStatus.connected && (
                       <button
                         type="button"
-                        onClick={disconnectGoogleDrive}
+                        onClick={() => {
+                          setShowDriveFolderPicker(false);
+                          disconnectGoogleDrive();
+                        }}
                         className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-black/[0.05] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/[0.09] dark:bg-white/[0.08]"
                       >
                         <LogOut className="h-3.5 w-3.5" />
-                        <span>로그아웃</span>
+                        <span>{t.common.logout}</span>
                       </button>
                     )}
                   </div>
@@ -296,10 +461,26 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     </span>
                     <span>
                       {isOAuthPending
-                        ? '브라우저 승인 대기 중...'
-                        : 'Google 계정으로 계속하기'}
+                        ? t.explorer.waitingBrowserAuth
+                        : t.explorer.continueWithGoogle}
                     </span>
                   </button>
+
+                  {driveStatus.connected && (
+                    <button
+                      type="button"
+                      data-testid="open-gdrive-folder-picker-btn"
+                      onClick={() => void handleToggleDriveFolderPicker()}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--selection-bg)] px-4 text-xs font-semibold text-[var(--accent)] ring-1 ring-[var(--accent)]/30 transition-opacity hover:opacity-90"
+                    >
+                      <FolderOpen className="h-4 w-4 shrink-0" />
+                      <span>
+                        {showDriveFolderPicker
+                          ? t.explorer.closeDriveFolderPicker
+                          : t.explorer.openDriveFolderPicker}
+                      </span>
+                    </button>
+                  )}
 
                   {!driveStatus.connected && !isOAuthPending && (
                     <button
@@ -316,8 +497,8 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       <KeyRound className="h-3 w-3" />
                       <span>
                         {showAuthKeySetup
-                          ? '인증 키 입력란 닫기'
-                          : '인증 키 직접 입력 · 변경'}
+                          ? t.explorer.closeAuthKeyInput
+                          : t.explorer.openAuthKeyInput}
                       </span>
                     </button>
                   )}
@@ -328,23 +509,26 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       className="space-y-2 rounded-xl border border-[var(--divider)] bg-[var(--surface-library)] p-3"
                     >
                       <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                        Google Cloud Console에서 발급한 <strong>데스크톱 앱</strong> 유형의
-                        클라이언트 ID와 보안 비밀번호를 입력하면 기기에 영구 저장됩니다.
+                        {t.explorer.authKeySetupGuidePrefix}
+                        <strong>{t.explorer.authKeySetupGuideStrong}</strong>
+                        {t.explorer.authKeySetupGuideSuffix}
                       </p>
                       <input
                         type="text"
                         value={authClientIdDraft}
                         onChange={(e) => setAuthClientIdDraft(e.target.value)}
-                        placeholder="클라이언트 ID 붙여넣기 (예: 1234567890-abcdef...)"
-                        aria-label="클라우드 클라이언트 ID"
+                        placeholder={t.explorer.clientIdPlaceholder}
+                        aria-label={t.explorer.clientIdAria}
                         className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 font-mono text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
                       />
                       <input
                         type="password"
                         value={authClientSecretDraft}
-                        onChange={(e) => setAuthClientSecretDraft(e.target.value)}
-                        placeholder="보안 비밀번호 (예: GOCSPX-...)"
-                        aria-label="클라우드 클라이언트 보안 비밀번호"
+                        onChange={(e) =>
+                          setAuthClientSecretDraft(e.target.value)
+                        }
+                        placeholder={t.explorer.clientSecretPlaceholder}
+                        aria-label={t.explorer.clientSecretAria}
                         className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 font-mono text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
                       />
                       <div className="flex gap-2 pt-0.5">
@@ -352,14 +536,14 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           type="submit"
                           className="flex min-h-[40px] flex-1 items-center justify-center rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:opacity-90"
                         >
-                          저장 후 로그인 창 열기
+                          {t.explorer.saveAndOpenLoginButton}
                         </button>
                         <button
                           type="button"
                           onClick={() => setShowAuthKeySetup(false)}
                           className="flex min-h-[40px] items-center justify-center rounded-lg bg-black/[0.05] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.08]"
                         >
-                          취소
+                          {t.common.cancel}
                         </button>
                       </div>
                     </form>
@@ -371,16 +555,226 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       onClick={handleCancelOAuthPending}
                       className="flex min-h-[34px] w-full items-center justify-center rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
                     >
-                      브라우저 창을 닫으셨나요? 승인 대기 취소
+                      {t.explorer.cancelOAuthPendingButton}
                     </button>
                   )}
                 </div>
+
+                {/* Interactive Google Drive Folder Picker Panel */}
+                {driveStatus.connected && showDriveFolderPicker && (
+                  <div
+                    data-testid="gdrive-folder-picker-panel"
+                    className="space-y-2.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--surface-editor)] p-3"
+                  >
+                    {/* Source Switcher + New Folder Button */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex rounded-lg bg-black/[0.05] p-0.5 dark:bg-white/[0.08]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleSwitchDriveSource('my-drive')
+                          }
+                          className={`min-h-[32px] rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
+                            drivePickerSource === 'my-drive'
+                              ? 'bg-[var(--surface-editor)] text-[var(--accent)] shadow-sm'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {t.explorer.myDrive}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleSwitchDriveSource('shared')}
+                          className={`min-h-[32px] rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
+                            drivePickerSource === 'shared'
+                              ? 'bg-[var(--surface-editor)] text-[var(--accent)] shadow-sm'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {t.explorer.sharedWithMe}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        {driveBreadcrumbs.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleStepUpDriveFolder()}
+                            aria-label={t.explorer.stepUpAria}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-black/[0.04] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.06]"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                            <span>{t.explorer.stepUpLabel}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowNewDriveFolderForm((prev) => !prev)
+                          }
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-black/[0.04] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-black/[0.08] dark:bg-white/[0.06]"
+                        >
+                          <FolderPlus className="h-3.5 w-3.5" />
+                          <span>{t.common.newFolder}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Breadcrumb Trail */}
+                    <div className="flex flex-wrap items-center gap-1 rounded-lg bg-black/[0.025] px-2.5 py-1.5 text-[11px] dark:bg-white/[0.03]">
+                      {driveBreadcrumbs.map((crumb, idx) => (
+                        <React.Fragment key={`${crumb.id}-${idx}`}>
+                          {idx > 0 && (
+                            <ChevronRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void loadDriveFolderLevel(
+                                crumb,
+                                driveBreadcrumbs.slice(0, idx + 1),
+                                drivePickerSource
+                              )
+                            }
+                            className={`max-w-[140px] truncate rounded px-1 py-0.5 text-left font-medium ${
+                              idx === driveBreadcrumbs.length - 1
+                                ? 'font-bold text-[var(--text-primary)]'
+                                : 'text-[var(--text-muted)] hover:text-[var(--accent)]'
+                            }`}
+                          >
+                            {formatCrumbDisplayName(crumb)}
+                          </button>
+                        </React.Fragment>
+                      ))}
+                    </div>
+
+                    {/* Inline Create New Folder Form */}
+                    {showNewDriveFolderForm && (
+                      <form
+                        onSubmit={(e) => void handleCreateDriveFolder(e)}
+                        className="flex gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={newDriveFolderName}
+                          onChange={(e) =>
+                            setNewDriveFolderName(e.target.value)
+                          }
+                          placeholder={t.explorer.newFolderPlaceholder}
+                          aria-label={t.explorer.newCloudFolderAria}
+                          className="select-text min-h-[38px] min-w-0 flex-1 rounded-lg bg-[var(--surface-library)] px-2.5 text-xs text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={
+                            isCreatingDriveFolder || !newDriveFolderName.trim()
+                          }
+                          className="min-h-[38px] shrink-0 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white disabled:opacity-50"
+                        >
+                          {isCreatingDriveFolder
+                            ? t.explorer.creatingFolder
+                            : t.common.create}
+                        </button>
+                      </form>
+                    )}
+
+                    {/* Folder List (Folder Selection Mode Only) */}
+                    {isLoadingSubfolders ? (
+                      <div className="flex items-center justify-center gap-2 py-6 text-xs text-[var(--text-muted)]">
+                        <RefreshCw className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                        <span>{t.explorer.loadingFolders}</span>
+                      </div>
+                    ) : driveSubfolders.length === 0 ? (
+                      <p className="rounded-lg bg-black/[0.02] px-3 py-4 text-center text-[11px] leading-relaxed text-[var(--text-muted)] dark:bg-white/[0.03]">
+                        {isAtVirtualRoot
+                          ? t.explorer.emptyRootFoldersHint
+                          : t.explorer.emptySubfoldersHint}
+                      </p>
+                    ) : (
+                      <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
+                        {driveSubfolders.map((folder) => {
+                          const isScrivNamed = folder.name
+                            .toLowerCase()
+                            .endsWith('.scriv');
+                          const isOpening = openingId === folder.id;
+
+                          return (
+                            <div
+                              key={folder.id}
+                              className="flex min-h-[46px] items-center justify-between gap-1.5 rounded-xl border border-[var(--divider)] bg-[var(--surface-library)]/70 px-2.5 py-1.5"
+                            >
+                              <button
+                                type="button"
+                                disabled={openingId !== null}
+                                onClick={() =>
+                                  void handleEnterDriveSubfolder(folder)
+                                }
+                                className="flex min-h-[38px] min-w-0 flex-1 items-center gap-2 text-left"
+                              >
+                                <Folder
+                                  className={`h-4 w-4 shrink-0 ${
+                                    isScrivNamed
+                                      ? 'text-[var(--accent)]'
+                                      : 'text-[var(--text-muted)]'
+                                  }`}
+                                />
+                                <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                                  {folder.name}
+                                </span>
+                                <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                              </button>
+
+                              <button
+                                type="button"
+                                data-testid={`select-gdrive-folder-${folder.id}`}
+                                disabled={openingId !== null}
+                                onClick={() =>
+                                  void handleSelectCloudProject({
+                                    id: folder.id,
+                                    name: folder.name,
+                                  })
+                                }
+                                className="flex min-h-[36px] shrink-0 items-center justify-center rounded-lg bg-[var(--selection-bg)] px-2.5 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90 disabled:opacity-50"
+                              >
+                                {isOpening ? (
+                                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  t.common.select
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Select Current Folder Action */}
+                    {!isAtVirtualRoot && (
+                      <button
+                        type="button"
+                        data-testid="confirm-current-gdrive-folder-btn"
+                        disabled={openingId !== null}
+                        onClick={() =>
+                          void handleSelectCloudProject(currentDriveCrumb)
+                        }
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-white shadow-sm hover:opacity-90 disabled:opacity-60"
+                      >
+                        <Check className="h-4 w-4 shrink-0" />
+                        <span className="truncate">
+                          {t.explorer.selectCurrentFolderButton(
+                            formatCrumbDisplayName(currentDriveCrumb)
+                          )}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Cloud .scriv Folder List */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      클라우드 .scriv 목록
+                      {t.explorer.cloudScrivListHeading}
                     </span>
                     <button
                       type="button"
@@ -393,19 +787,18 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           isLoadingDriveProjects ? 'animate-spin' : ''
                         }`}
                       />
-                      <span>새로고침</span>
+                      <span>{t.common.refresh}</span>
                     </button>
                   </div>
 
                   {!driveStatus.connected ? (
                     <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
-                      위 버튼을 눌러 Google 계정을 연결하면 내 드라이브의 .scriv
-                      프로젝트가 표시됩니다.
+                      {t.explorer.connectToViewScrivHint}
                     </p>
                   ) : availableDriveProjects.length === 0 &&
                     !isLoadingDriveProjects ? (
                     <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
-                      검색된 클라우드 .scriv 프로젝트가 없습니다.
+                      {t.explorer.noAutoScrivFoundHint}
                     </p>
                   ) : (
                     <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
@@ -433,7 +826,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                               </span>
                               <span className="mt-0.5 block text-[10px] text-[var(--text-muted)]">
                                 {new Date(proj.modifiedTime).toLocaleString(
-                                  'ko-KR'
+                                  getIntlLocaleTag(locale)
                                 )}
                               </span>
                             </span>
@@ -442,11 +835,11 @@ export const DriveProjectExplorerModal: React.FC = () => {
                             ) : isCurrent ? (
                               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[10px] font-medium text-white">
                                 <Check className="h-3 w-3" />
-                                열림
+                                {t.common.opened}
                               </span>
                             ) : (
                               <span className="shrink-0 text-xs font-semibold text-[var(--accent)]">
-                                열기
+                                {t.common.open}
                               </span>
                             )}
                           </button>
@@ -478,16 +871,16 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     </span>
                     <div>
                       <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                        기기 내부의 .scriv 폴더 열기
+                        {t.explorer.localCardTitle}
                       </h3>
                       <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
-                        로그인 없이 오프라인 기기 저장소에서 즉시 작업 시작
+                        {t.explorer.localCardDesc}
                       </p>
                     </div>
                   </div>
                   {storageKind === 'local' && (
                     <span className="shrink-0 rounded-full bg-[var(--selection-bg)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
-                      로컬 활성
+                      {t.explorer.localActiveBadge}
                     </span>
                   )}
                 </div>
@@ -495,11 +888,13 @@ export const DriveProjectExplorerModal: React.FC = () => {
                 {/* Direct Folder Picker Action */}
                 <div className="space-y-2.5 rounded-xl border border-[var(--divider)] bg-[var(--surface-editor)] p-3.5">
                   <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                    스마트폰 내부 저장소(Download, Documents 등)나 PC 하드디스크의{' '}
+                    {t.explorer.localPickerGuidePrefix}
                     <code className="rounded bg-black/[0.06] px-1 py-0.5 font-mono text-[10px] dark:bg-white/10">
                       .scriv
-                    </code>{' '}
-                    폴더를 직접 선택하여 실시간으로 읽고 수정합니다.
+                    </code>
+                    {t.explorer.localPickerGuideMiddle}
+                    <strong>{t.explorer.localPickerGuideStrong}</strong>
+                    {t.explorer.localPickerGuideSuffix}
                   </p>
 
                   <button
@@ -511,8 +906,8 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     <FolderOpen className="h-4 w-4 shrink-0" />
                     <span>
                       {isPickingLocal
-                        ? '폴더 선택기 여는 중...'
-                        : '+ 기기에서 .scriv 폴더 열기'}
+                        ? t.explorer.openingFolderPicker
+                        : t.explorer.openLocalScrivButton}
                     </span>
                   </button>
                 </div>
@@ -521,19 +916,18 @@ export const DriveProjectExplorerModal: React.FC = () => {
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      최근 열어본 로컬 프로젝트
+                      {t.explorer.recentLocalHeading}
                     </span>
                     {recentLocalProjects.length > 0 && (
                       <span className="text-[10px] text-[var(--text-muted)]">
-                        원터치 다시 열기
+                        {t.explorer.oneTapReopenHint}
                       </span>
                     )}
                   </div>
 
                   {recentLocalProjects.length === 0 ? (
                     <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
-                      한 번 열었던 기기 내 .scriv 폴더 경로가 여기에 자동 저장되어
-                      다음 실행 시 원터치로 바로 열 수 있습니다.
+                      {t.explorer.emptyRecentLocalHint}
                     </p>
                   ) : (
                     <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
@@ -566,7 +960,10 @@ export const DriveProjectExplorerModal: React.FC = () => {
                                   <span className="truncate">{recent.name}</span>
                                 </span>
                                 <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--text-muted)]">
-                                  {recent.path}
+                                  {formatReadableLocalPath(
+                                    recent.path,
+                                    t.explorer.internalStoragePrefix
+                                  )}
                                 </span>
                               </span>
 
@@ -575,18 +972,20 @@ export const DriveProjectExplorerModal: React.FC = () => {
                               ) : isCurrent ? (
                                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[10px] font-medium text-white">
                                   <Check className="h-3 w-3" />
-                                  열림
+                                  {t.common.opened}
                                 </span>
                               ) : (
                                 <span className="shrink-0 px-1.5 text-xs font-semibold text-[var(--accent)]">
-                                  열기
+                                  {t.common.open}
                                 </span>
                               )}
                             </button>
 
                             <button
                               type="button"
-                              aria-label={`${recent.name} 최근 목록에서 제거`}
+                              aria-label={t.explorer.removeFromRecentAria(
+                                recent.name
+                              )}
                               onClick={() =>
                                 removeRecentLocalProjectItem(recent.path)
                               }
@@ -611,13 +1010,20 @@ export const DriveProjectExplorerModal: React.FC = () => {
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
                 <span>
                   {storageKind === 'local'
-                    ? '활성 로컬 파일시스템 어댑터 (LocalFileSystemStorageProvider)'
-                    : '활성 Google Drive 어댑터 (GoogleDriveStorageProvider & Sync Guard)'}
+                    ? t.explorer.activeLocalAdapterLabel
+                    : t.explorer.activeDriveAdapterLabel}
                 </span>
               </div>
               <div className="space-y-0.5 font-mono text-[10px] text-[var(--text-muted)]">
                 {storageKind === 'local' && localProjectRoot ? (
-                  <p className="truncate">로컬 경로: {localProjectRoot}</p>
+                  <p className="truncate">
+                    {t.explorer.localPathLabel(
+                      formatReadableLocalPath(
+                        localProjectRoot,
+                        t.explorer.internalStoragePrefix
+                      )
+                    )}
+                  </p>
                 ) : driveMapping ? (
                   <>
                     <p className="truncate">
@@ -625,14 +1031,14 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       {driveMapping.scrivxFileName})
                     </p>
                     <p className="truncate">
-                      Files/Data ID: {driveMapping.dataFolderId} (매핑된 UUID 폴더:{' '}
-                      {mappedUuidCount}개)
+                      Files/Data ID: {driveMapping.dataFolderId} (
+                      {t.explorer.mappedUuidCountLabel(mappedUuidCount)})
                     </p>
                   </>
                 ) : null}
                 {lastBackupScrivxName && (
                   <p className="truncate text-emerald-600 dark:text-emerald-400">
-                    최근 자동 백업: _backup_scrivx/{lastBackupScrivxName}
+                    {t.explorer.latestAutoBackupLabel(lastBackupScrivxName)}
                   </p>
                 )}
               </div>

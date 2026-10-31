@@ -6,6 +6,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 import { BinderItem } from '../types/scrivener';
 
 interface ActionMenuProps {
@@ -33,6 +34,8 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
   onMoveDown,
   onDelete,
 }) => {
+  const { t } = useI18n();
+
   useEffect(() => {
     if (!item) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -56,16 +59,18 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
         <div className="flex items-center justify-between px-3 py-2">
           <div className="min-w-0 pr-2">
             <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
-              {item.title || '제목 없음'}
+              {item.title || t.common.untitled}
             </p>
             <p className="text-xs text-[var(--text-muted)]">
-              {item.type === 'Text' ? '텍스트 시트' : '폴더'}
+              {item.type === 'Text'
+                ? t.itemAction.textSheet
+                : t.itemAction.folder}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="닫기"
+            aria-label={t.common.close}
             className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-black/5 dark:hover:bg-white/5"
           >
             <X className="h-4 w-4" />
@@ -85,7 +90,7 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
             className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-black/5 active:bg-black/10 dark:hover:bg-white/5"
           >
             <Pencil className="h-4 w-4 text-[var(--text-secondary)]" />
-            <span>이름 수정</span>
+            <span>{t.itemAction.rename}</span>
           </button>
 
           <button
@@ -98,7 +103,7 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
             className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-black/5 active:bg-black/10 disabled:opacity-35 disabled:hover:bg-transparent dark:hover:bg-white/5"
           >
             <ArrowUp className="h-4 w-4 text-[var(--text-secondary)]" />
-            <span>위로 이동</span>
+            <span>{t.itemAction.moveUp}</span>
           </button>
 
           <button
@@ -111,7 +116,7 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
             className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-black/5 active:bg-black/10 disabled:opacity-35 disabled:hover:bg-transparent dark:hover:bg-white/5"
           >
             <ArrowDown className="h-4 w-4 text-[var(--text-secondary)]" />
-            <span>아래로 이동</span>
+            <span>{t.itemAction.moveDown}</span>
           </button>
 
           {canDelete && (
@@ -126,7 +131,11 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
                 className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-rose-600 transition-colors hover:bg-rose-500/10 active:bg-rose-500/15 dark:text-rose-400"
               >
                 <Trash2 className="h-4 w-4" />
-                <span>{inTrash ? '영구 삭제' : '삭제 (휴지통으로 이동)'}</span>
+                <span>
+                  {inTrash
+                    ? t.itemAction.deletePermanent
+                    : t.itemAction.moveToTrash}
+                </span>
               </button>
             </>
           )}
@@ -149,12 +158,16 @@ interface TextPromptDialogProps {
 export const TextPromptDialog: React.FC<TextPromptDialogProps> = ({
   open,
   title,
-  placeholder = '이름을 입력하세요',
+  placeholder,
   initialValue,
-  confirmLabel = '확인',
+  confirmLabel,
   onClose,
   onConfirm,
 }) => {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholder ?? t.itemAction.enterNamePlaceholder;
+  const resolvedConfirmLabel = confirmLabel ?? t.common.confirm;
+
   const [value, setValue] = useState(initialValue);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -197,7 +210,7 @@ export const TextPromptDialog: React.FC<TextPromptDialogProps> = ({
           type="text"
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder={placeholder}
+          placeholder={resolvedPlaceholder}
           className="w-full rounded-xl bg-black/[0.04] px-3.5 py-3 text-sm text-[var(--text-primary)] outline-none ring-1 ring-transparent transition focus:ring-[var(--accent)] dark:bg-white/[0.06]"
         />
         <div className="mt-4 flex justify-end gap-2">
@@ -206,14 +219,14 @@ export const TextPromptDialog: React.FC<TextPromptDialogProps> = ({
             onClick={onClose}
             className="min-h-[44px] min-w-[68px] rounded-xl px-4 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-black/5 dark:hover:bg-white/5"
           >
-            취소
+            {t.common.cancel}
           </button>
           <button
             type="submit"
             disabled={!value.trim()}
             className="min-h-[44px] min-w-[68px] rounded-xl bg-[var(--accent)] px-4 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
           >
-            {confirmLabel}
+            {resolvedConfirmLabel}
           </button>
         </div>
       </form>

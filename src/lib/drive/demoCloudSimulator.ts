@@ -15,6 +15,7 @@ interface VirtualDriveNode {
   createdTime: string;
   modifiedTime: string;
   content?: string;
+  sharedWithMe?: boolean;
 }
 
 const DEMO_FS_STORAGE_KEY = 'scrivapp-demo-gdrive-fs-v1';
@@ -485,6 +486,15 @@ export const demoDriveFetch: typeof fetch = async (input, init) => {
   const singleFileMatch = url.pathname.match(/\/drive\/v3\/files\/([^/]+)$/);
   if (singleFileMatch) {
     const fileId = decodeURIComponent(singleFileMatch[1]);
+    if (fileId === 'root' && method === 'GET') {
+      return jsonResponse({
+        id: 'root',
+        name: '내 드라이브',
+        mimeType: DRIVE_FOLDER_MIME,
+        parents: [],
+        modifiedTime: new Date().toISOString(),
+      });
+    }
     const node = nodes.get(fileId);
     if (!node || node.trashed) {
       return jsonResponse({ error: 'File not found' }, 404);
@@ -507,6 +517,7 @@ export const demoDriveFetch: typeof fetch = async (input, init) => {
         id: node.id,
         name: node.name,
         mimeType: node.mimeType,
+        parents: node.parents,
         modifiedTime: node.modifiedTime,
         createdTime: node.createdTime,
       });
@@ -538,6 +549,10 @@ export const demoDriveFetch: typeof fetch = async (input, init) => {
       const q = url.searchParams.get('q') || '';
       let list = Array.from(nodes.values()).filter((n) => !n.trashed);
 
+      if (/sharedWithMe\s*=\s*true/i.test(q)) {
+        list = list.filter((n) => Boolean(n.sharedWithMe));
+      }
+
       const parentMatch = q.match(/'([^']+)'\s+in\s+parents/i);
       if (parentMatch) {
         const parentId = parentMatch[1];
@@ -546,6 +561,8 @@ export const demoDriveFetch: typeof fetch = async (input, init) => {
 
       if (q.includes(`mimeType = '${DRIVE_FOLDER_MIME}'`)) {
         list = list.filter((n) => n.mimeType === DRIVE_FOLDER_MIME);
+      } else if (q.includes(`mimeType != '${DRIVE_FOLDER_MIME}'`)) {
+        list = list.filter((n) => n.mimeType !== DRIVE_FOLDER_MIME);
       }
 
       const nameContainsMatch = q.match(/name\s+contains\s+'([^']+)'/i);
@@ -563,6 +580,7 @@ export const demoDriveFetch: typeof fetch = async (input, init) => {
           id: n.id,
           name: n.name,
           mimeType: n.mimeType,
+          parents: n.parents,
           modifiedTime: n.modifiedTime,
           createdTime: n.createdTime,
         })),

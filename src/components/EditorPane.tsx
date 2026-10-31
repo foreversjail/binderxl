@@ -17,10 +17,11 @@ import {
   SlidersHorizontal,
   Smartphone,
 } from 'lucide-react';
+import { computeSmartPunctuationEdit } from '../lib/editor/smartPunctuation';
+import { useI18n } from '../lib/i18n';
 import { useScrivStore } from '../store/useScrivStore';
 import { useThemeStudioStore } from '../store/useThemeStudioStore';
 import { CounterMode } from '../types/scrivener';
-import { computeSmartPunctuationEdit } from '../lib/editor/smartPunctuation';
 import {
   findItemByUuid,
   formatCounter,
@@ -32,13 +33,8 @@ import {
 } from './PlainTextProseEditor';
 import { QuickReferenceCard } from './QuickReferenceCard';
 
-const COUNTER_MODE_OPTIONS: { id: CounterMode; label: string }[] = [
-  { id: 'chars', label: '글자수 (공백 포함)' },
-  { id: 'charsNoSpace', label: '글자수 (공백 미포함)' },
-  { id: 'words', label: '단어수 (Word Count)' },
-];
-
 export const EditorPane: React.FC = () => {
+  const { locale, t } = useI18n();
   const binder = useScrivStore((s) => s.binder);
   const documents = useScrivStore((s) => s.documents);
   const selectedFolderId = useScrivStore((s) => s.selectedFolderId);
@@ -49,6 +45,7 @@ export const EditorPane: React.FC = () => {
   const driveStatus = useScrivStore((s) => s.driveStatus);
   const settings = useScrivStore((s) => s.settings);
   const flushSyncQueue = useScrivStore((s) => s.flushSyncQueue);
+  const syncNow = useScrivStore((s) => s.syncNow);
 
   const activeConfig = useThemeStudioStore((s) => s.activeConfig);
   const smartPunctuation = useThemeStudioStore((s) => s.smartPunctuation);
@@ -99,6 +96,12 @@ export const EditorPane: React.FC = () => {
   const hasOpenProject = Boolean(
     driveMapping || (storageKind === 'local' && localProjectRoot)
   );
+
+  const counterModeOptions: { id: CounterMode; label: string }[] = [
+    { id: 'chars', label: t.editor.counterOptions.chars },
+    { id: 'charsNoSpace', label: t.editor.counterOptions.charsNoSpace },
+    { id: 'words', label: t.editor.counterOptions.words },
+  ];
 
   const layoutMeasureKey = `${activeConfig.fontId}|${activeConfig.fontSize}|${activeConfig.lineHeight}|${activeConfig.paragraphSpacing}|${activeConfig.textIndent}|${activeConfig.editorPaddingX}`;
 
@@ -169,6 +172,19 @@ export const EditorPane: React.FC = () => {
       lastScrollTopRef.current = 0;
     }
   }, [selectedSheetId]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void syncNow();
+        setShowSyncToast(true);
+        setTimeout(() => setShowSyncToast(false), 2600);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [syncNow]);
 
   // Re-center immediately when Typewriter Mode is enabled or mobile virtual keyboard resizes
   useEffect(() => {
@@ -274,6 +290,19 @@ export const EditorPane: React.FC = () => {
    */
   const renderSyncIcon = () => {
     if (storageKind === 'local') {
+      if (driveStatus.syncState === 'syncing') {
+        return (
+          <RefreshCw className="h-[17px] w-[17px] animate-spin text-[var(--accent)]" />
+        );
+      }
+      if (driveStatus.syncState === 'pending' || driveStatus.dirtyCount > 0) {
+        return (
+          <span className="relative inline-flex items-center justify-center">
+            <Smartphone className="h-[18px] w-[18px] text-[var(--text-secondary)]" />
+            <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500" />
+          </span>
+        );
+      }
       return (
         <span className="relative inline-flex items-center justify-center">
           <Smartphone className="h-[18px] w-[18px] text-[var(--text-secondary)]" />
@@ -325,30 +354,51 @@ export const EditorPane: React.FC = () => {
   };
 
   const getSyncStatusLabel = () => {
+    const s = t.editor.syncStatus;
     if (storageKind === 'local') {
-      return '내 기기 로컬 폴더 실시간 저장 중 · .scrivx 및 RTF 직접 반영됨';
+      if (driveStatus.syncState === 'syncing') {
+        return s.localSaving;
+      }
+      if (driveStatus.syncState === 'pending' || driveStatus.dirtyCount > 0) {
+        return settings.autoSaveEnabled
+          ? s.localPendingAuto(
+              driveStatus.dirtyCount,
+              settings.autoSaveIntervalSec
+            )
+          : s.localPendingManual(driveStatus.dirtyCount);
+      }
+      return settings.autoSaveEnabled
+        ? s.localSavedAuto(settings.autoSaveIntervalSec)
+        : s.localSavedManual;
     }
     if (driveStatus.syncState === 'conflict') {
-      return '동기화 충돌 감지됨 · 보호 모달에서 해결 방식을 선택하세요';
+      return s.conflictDetected;
     }
     if (!driveStatus.connected && !driveMapping) {
-      return '열린 클라우드 프로젝트 없음 · 프로젝트를 열어 작업을 시작하세요';
+      return s.noCloudProject;
     }
     if (!driveStatus.connected || !driveStatus.isOnline) {
       return driveStatus.dirtyCount > 0
-        ? `오프라인 작업 중 · 변경 ${driveStatus.dirtyCount}건 IndexedDB 대기열 보관됨`
-        : '오프라인 작업 중 · IndexedDB 로컬 우선 모드';
+        ? s.offlineDirty(driveStatus.dirtyCount)
+        : s.offlineClean;
     }
     if (driveStatus.syncState === 'syncing') {
-      return '동기화 진행 중... (Google Drive 업로드)';
+      return s.syncingDrive;
     }
     if (driveStatus.syncState === 'pending' || driveStatus.dirtyCount > 0) {
-      return `변경사항 ${driveStatus.dirtyCount}건 대기 중 · 3초 디바운스 후 자동 동기화`;
+      return settings.autoSaveEnabled
+        ? s.drivePendingAuto(
+            driveStatus.dirtyCount,
+            settings.autoSaveIntervalSec
+          )
+        : s.drivePendingManual(driveStatus.dirtyCount);
     }
     if (driveStatus.syncState === 'error') {
-      return driveStatus.errorMessage || '동기화 오류 발생 · 클릭하여 재시도';
+      return driveStatus.errorMessage || s.syncErrorRetry;
     }
-    return '온라인 동기화 완료 · 모든 원고가 안전하게 저장됨';
+    return settings.autoSaveEnabled
+      ? s.driveSyncedAuto(settings.autoSaveIntervalSec)
+      : s.driveSyncedManual;
   };
 
   return (
@@ -374,8 +424,8 @@ export const EditorPane: React.FC = () => {
         <button
           type="button"
           onClick={handleSidebarButtonClick}
-          aria-label="사이드바 전환"
-          title="사이드바 토글"
+          aria-label={t.editor.sidebarToggleAria}
+          title={t.editor.sidebarToggleTitle}
           className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
         >
           <PanelLeft className="h-[19px] w-[19px]" />
@@ -387,8 +437,8 @@ export const EditorPane: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsQuickMenuOpen((prev) => !prev)}
-            aria-label="집필 집중 모드 빠른 토글"
-            title="타자기 모드 · 문단 포커스 · 스마트 구두점 빠른 설정"
+            aria-label={t.editor.quickFocusAria}
+            title={t.editor.quickFocusTitle}
             className={`relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition-colors ${
               isQuickMenuOpen || hasActiveFocusFeature
                 ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
@@ -409,8 +459,8 @@ export const EditorPane: React.FC = () => {
               setIsQuickMenuOpen(false);
               toggleInspector();
             }}
-            aria-label="시놉시스 및 문서 노트"
-            title="시놉시스 & 문서 노트 플로팅 카드"
+            aria-label={t.editor.synopsisNotesAria}
+            title={t.editor.synopsisNotesTitle}
             className={`relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition-colors disabled:opacity-35 ${
               isInspectorOpen
                 ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
@@ -427,7 +477,9 @@ export const EditorPane: React.FC = () => {
             type="button"
             onClick={() => {
               setIsQuickMenuOpen(false);
-              if (
+              if (storageKind === 'local' && driveStatus.dirtyCount > 0) {
+                void syncNow();
+              } else if (
                 driveStatus.connected &&
                 driveStatus.isOnline &&
                 driveStatus.dirtyCount > 0
@@ -437,7 +489,7 @@ export const EditorPane: React.FC = () => {
               setShowSyncToast((prev) => !prev);
               setTimeout(() => setShowSyncToast(false), 2600);
             }}
-            aria-label="동기화 상태"
+            aria-label={t.editor.syncStatusAria}
             title={getSyncStatusLabel()}
             className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
           >
@@ -450,8 +502,8 @@ export const EditorPane: React.FC = () => {
               setIsQuickMenuOpen(false);
               setSettingsOpen(true);
             }}
-            aria-label="환경설정 열기"
-            title="통합 환경설정"
+            aria-label={t.editor.openSettingsAria}
+            title={t.editor.openSettingsTitle}
             className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
           >
             <Settings className="h-[18px] w-[18px]" />
@@ -470,7 +522,7 @@ export const EditorPane: React.FC = () => {
         >
           <div className="mb-2.5 flex items-center justify-between px-1">
             <span className="text-xs font-semibold text-[var(--text-primary)]">
-              집필 집중 · 구두점 빠른 토글
+              {t.editor.quickPopoverTitle}
             </span>
             <button
               type="button"
@@ -480,7 +532,7 @@ export const EditorPane: React.FC = () => {
               }}
               className="text-[11px] font-medium text-[var(--accent)] hover:underline"
             >
-              전체 설정
+              {t.editor.allSettingsButton}
             </button>
           </div>
 
@@ -497,10 +549,10 @@ export const EditorPane: React.FC = () => {
                 <AlignVerticalJustifyCenter className="h-4 w-4 text-[var(--accent)]" />
                 <span>
                   <span className="block text-xs font-medium text-[var(--text-primary)]">
-                    타자기 모드
+                    {t.editor.typewriterTitle}
                   </span>
                   <span className="block text-[10px] text-[var(--text-muted)]">
-                    커서 줄을 화면 수직 중앙에 고정
+                    {t.editor.typewriterDesc}
                   </span>
                 </span>
               </span>
@@ -531,10 +583,10 @@ export const EditorPane: React.FC = () => {
                 <Eye className="h-4 w-4 text-[var(--accent)]" />
                 <span>
                   <span className="block text-xs font-medium text-[var(--text-primary)]">
-                    문단 포커스
+                    {t.editor.paragraphFocusTitle}
                   </span>
                   <span className="block text-[10px] text-[var(--text-muted)]">
-                    현재 작성 중인 문단만 선명하게 강조
+                    {t.editor.paragraphFocusDesc}
                   </span>
                 </span>
               </span>
@@ -565,10 +617,10 @@ export const EditorPane: React.FC = () => {
                 <Quote className="h-4 w-4 text-[var(--accent)]" />
                 <span>
                   <span className="block text-xs font-medium text-[var(--text-primary)]">
-                    스마트 구두점
+                    {t.editor.smartPunctTitle}
                   </span>
                   <span className="block text-[10px] text-[var(--text-muted)]">
-                    … · ― · “” · ‘’ 자동 변환
+                    {t.editor.smartPunctDesc}
                   </span>
                 </span>
               </span>
@@ -593,10 +645,10 @@ export const EditorPane: React.FC = () => {
           {/* Counter Mode Quick Selector */}
           <div className="px-1">
             <span className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              카운터 표시 방식
+              {t.editor.counterDisplayHeading}
             </span>
             <div className="space-y-1">
-              {COUNTER_MODE_OPTIONS.map((opt) => {
+              {counterModeOptions.map((opt) => {
                 const selected = settings.counterMode === opt.id;
                 return (
                   <button
@@ -686,7 +738,7 @@ export const EditorPane: React.FC = () => {
                 const trimmed = e.target.value.trim();
                 renameBinderItem(
                   activeSheet.uuid,
-                  trimmed || '제목 없는 시트',
+                  trimmed || t.common.untitledSheet,
                   true
                 );
               }}
@@ -696,7 +748,7 @@ export const EditorPane: React.FC = () => {
                   proseEditorRef.current?.focus();
                 }
               }}
-              placeholder="제목 없음"
+              placeholder={t.common.untitled}
               style={{
                 color: 'var(--editor-text)',
                 caretColor: 'var(--editor-accent)',
@@ -711,6 +763,7 @@ export const EditorPane: React.FC = () => {
               key={activeSheet.uuid}
               ref={proseEditorRef}
               value={activeDoc.content}
+              placeholder={t.editor.prosePlaceholder}
               smartPunctuation={smartPunctuation}
               paragraphFocus={paragraphFocus}
               onUserTyping={() => {
@@ -734,13 +787,13 @@ export const EditorPane: React.FC = () => {
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <p className="text-base font-medium text-[var(--text-secondary)]">
             {hasOpenProject
-              ? '선택된 텍스트 시트가 없습니다'
-              : '열린 Scrivener 프로젝트가 없습니다'}
+              ? t.editor.noSheetSelectedTitle
+              : t.editor.noProjectOpenTitle}
           </p>
           <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-[var(--text-muted)]">
             {hasOpenProject
-              ? '문서 목록에서 시트를 선택하거나 새 텍스트 시트를 만들어 집필을 시작하세요.'
-              : 'Google Drive 또는 기기 내부의 .scriv 프로젝트를 열어 원고를 불러오거나 새 시트를 생성하세요.'}
+              ? t.editor.noSheetSelectedDesc
+              : t.editor.noProjectOpenDesc}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             {!hasOpenProject && (
@@ -750,13 +803,15 @@ export const EditorPane: React.FC = () => {
                 className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90"
               >
                 <FolderSearch className="h-4 w-4" />
-                <span>Scrivener 프로젝트 열기</span>
+                <span>{t.editor.openScrivProjectButton}</span>
               </button>
             )}
             {!isInsideTrash(binder, selectedFolderId) && (
               <button
                 type="button"
-                onClick={() => addTextSheet(selectedFolderId, '제목 없는 시트')}
+                onClick={() =>
+                  addTextSheet(selectedFolderId, t.common.untitledSheet)
+                }
                 className={`flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-medium transition-opacity hover:opacity-90 ${
                   hasOpenProject
                     ? 'bg-[var(--accent)] text-white'
@@ -764,7 +819,7 @@ export const EditorPane: React.FC = () => {
                 }`}
               >
                 <FilePlus2 className="h-4 w-4" />
-                <span>새 텍스트 시트 만들기</span>
+                <span>{t.editor.createNewTextSheetButton}</span>
               </button>
             )}
           </div>
@@ -777,7 +832,7 @@ export const EditorPane: React.FC = () => {
           <button
             type="button"
             onClick={cycleCounterMode}
-            title="클릭하여 글자수(공백 포함) / 글자수(공백 미포함) / 단어수 전환"
+            title={t.editor.counterBadgeTitle}
             className={`pointer-events-auto flex min-h-[44px] min-w-[44px] items-center justify-end px-2 transition-opacity duration-300 ${
               isDistractionFree
                 ? 'opacity-45 hover:opacity-90'
@@ -785,7 +840,7 @@ export const EditorPane: React.FC = () => {
             }`}
           >
             <span className="rounded-full border border-[var(--divider)] bg-[var(--surface-sheets)]/80 px-3 py-1 text-[11px] font-medium tabular-nums text-[var(--text-muted)] shadow-sm backdrop-blur-md">
-              {formatCounter(activeDoc.content, settings.counterMode)}
+              {formatCounter(activeDoc.content, settings.counterMode, locale)}
             </span>
           </button>
         </div>

@@ -8,7 +8,7 @@
   /* Core Step 3 Editor Theme & Typography CSS Variables */
   --editor-bg: #fbfbf9;
   --editor-text: #1d1e20;
-  --editor-accent: #007aff;
+  --editor-accent: #6dbbca;
   --editor-font-family:
     'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
     'Malgun Gothic', sans-serif;
@@ -26,8 +26,8 @@
   --text-secondary: #5b5e65;
   --text-muted: #92969f;
   --divider: rgba(0, 0, 0, 0.06);
-  --selection-bg: rgba(0, 122, 255, 0.12);
-  --accent: #007aff;
+  --selection-bg: rgba(109, 187, 202, 0.12);
+  --accent: #6dbbca;
 }
 
 html,

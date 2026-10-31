@@ -1,4 +1,12 @@
-import { RawScrivenerDocFiles } from '../../data/mockScrivenerProject';
+import type {
+  EntryMetadata,
+  EntryMetadataWithUri,
+  FsUri,
+} from 'tauri-plugin-android-fs-api';
+import {
+  EMPTY_SCRIVX_XML,
+  RawScrivenerDocFiles,
+} from '../../data/mockScrivenerProject';
 import { BinderItem, DocumentData } from '../../types/scrivener';
 import { formatBackupTimestamp } from '../drive/googleDriveApi';
 import { decodeRtfToPlainText, parseScrivx } from '../scrivener';
@@ -6,6 +14,8 @@ import { loadRecentLocalProjects } from './recentLocalProjects';
 import { StorageProjectSummary, StorageProvider } from './types';
 
 const MAX_LOCAL_SCRIVX_BACKUPS = 5;
+export const ANDROID_SAF_ROOTS_STORAGE_KEY = 'scrivapp-android-saf-roots-v1';
+export const ANDROID_SAF_SCHEME = 'saf:///';
 
 export interface LocalDirEntry {
   name: string;
@@ -19,9 +29,33 @@ export interface LocalFileStat {
 }
 
 /**
+ * Subset of `tauri-plugin-android-fs-api` used by `TauriPluginFsBackend` on Android SAF
+ * (`ACTION_OPEN_DOCUMENT_TREE` directory picker + recursive SAF DocumentFile I/O).
+ */
+export interface AndroidSafApiAdapter {
+  isAndroid(): boolean;
+  showOpenDirPicker(): Promise<FsUri | null>;
+  persistPickerUriPermission(uri: FsUri): Promise<void>;
+  getName(uri: FsUri): Promise<string>;
+  getMetadata(uri: FsUri): Promise<EntryMetadata>;
+  readDir(uri: FsUri): Promise<EntryMetadataWithUri[]>;
+  createDir(baseDirUri: FsUri, relativePath: string): Promise<FsUri>;
+  createNewFile(
+    baseDirUri: FsUri,
+    relativePath: string,
+    mimeType: string | null
+  ): Promise<FsUri>;
+  readTextFile(uri: FsUri): Promise<string>;
+  writeTextFile(uri: FsUri, data: string): Promise<void>;
+  removeFile(uri: FsUri): Promise<void>;
+  removeDirAll(uri: FsUri): Promise<void>;
+  removeEmptyDir?(uri: FsUri): Promise<void>;
+}
+
+/**
  * Low-level local filesystem adapter so `LocalFileSystemStorageProvider` runs natively
- * over `@tauri-apps/plugin-fs` + `@tauri-apps/plugin-dialog` on Windows/Android AND
- * supports deterministic virtual disk testing in Vitest.
+ * over `tauri-plugin-android-fs` (Android SAF Folder Picker) + `@tauri-apps/plugin-fs` /
+ * `@tauri-apps/plugin-dialog` (Desktop) AND supports deterministic virtual disk testing in Vitest.
  */
 export interface LocalFsBackend {
   pickDirectory(title?: string): Promise<string | null>;
@@ -34,13 +68,96 @@ export interface LocalFsBackend {
   stat(targetPath: string): Promise<LocalFileStat>;
 }
 
+export function isSafVirtualPath(targetPath: string): boolean {
+  return targetPath.trim().startsWith(ANDROID_SAF_SCHEME);
+}
+
+function normalizeSafVirtualPath(targetPath: string): string {
+  const rest = targetPath
+    .trim()
+    .slice(ANDROID_SAF_SCHEME.length)
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+  return `${ANDROID_SAF_SCHEME}${rest}`;
+}
+
+export function loadPersistedSafRoots(): Record<string, FsUri> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(ANDROID_SAF_ROOTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, FsUri>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+
+export function savePersistedSafRoot(virtualRoot: string, uri: FsUri): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const current = loadPersistedSafRoots();
+    current[normalizeSafVirtualPath(virtualRoot)] = uri;
+    window.localStorage.setItem(
+      ANDROID_SAF_ROOTS_STORAGE_KEY,
+      JSON.stringify(current)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function extractReadableSubpathFromSafUri(
+  rawContentUri: string,
+  fallbackFolderName: string
+): string {
+  const markerMatch = rawContentUri.match(/\/(?:document|tree)\/([^/?#]+)/);
+  if (markerMatch && markerMatch[1]) {
+    try {
+      const docId = decodeURIComponent(markerMatch[1]);
+      const colonIdx = docId.indexOf(':');
+      if (colonIdx !== -1) {
+        const volume = docId.slice(0, colonIdx);
+        const rel = docId
+          .slice(colonIdx + 1)
+          .replace(/\\/g, '/')
+          .replace(/^\/+|\/+$/g, '');
+        if (volume.toLowerCase() === 'primary') {
+          return rel || fallbackFolderName || 'InternalStorage';
+        }
+        return rel ? `${volume}/${rel}` : volume;
+      }
+    } catch {
+      // fall through to folder name
+    }
+  }
+  return fallbackFolderName.replace(/^[\\/]+|[\\/]+$/g, '') || 'ScrivProject.scriv';
+}
+
+function inferScrivMimeType(fileName: string): string {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.scrivx') || lower.endsWith('.xml')) {
+    return 'application/xml';
+  }
+  if (lower.endsWith('.rtf')) {
+    return 'application/rtf';
+  }
+  return 'text/plain';
+}
+
 /**
  * Converts Android SAF ExternalStorage Document URIs (e.g.
  * `content://com.android.externalstorage.documents/document/primary%3ADocuments%2FMyBook.scriv%2FMyBook.scrivx`)
- * or `file://` URIs into standard POSIX paths (`/storage/emulated/0/Documents/MyBook.scriv/MyBook.scrivx`).
+ * or `file://` URIs into standard POSIX paths (`/storage/emulated/0/Documents/MyBook.scriv/MyBook.scrivx`),
+ * while preserving `saf:///...` virtual SAF tree paths untouched.
  */
 export function normalizePickedAndroidPath(picked: string): string {
   const trimmed = picked.trim();
+  if (isSafVirtualPath(trimmed)) {
+    return normalizeSafVirtualPath(trimmed);
+  }
+
   if (trimmed.startsWith('file://')) {
     try {
       const decoded = decodeURIComponent(trimmed.replace(/^file:\/\//, ''));
@@ -77,6 +194,16 @@ export function normalizePickedAndroidPath(picked: string): string {
 }
 
 export function joinFsPath(base: string, ...segments: string[]): string {
+  if (isSafVirtualPath(base)) {
+    const normBase = normalizeSafVirtualPath(base);
+    const cleanedSegments = segments
+      .filter((s) => s.length > 0)
+      .map((s) => s.replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''))
+      .filter((s) => s.length > 0);
+    if (cleanedSegments.length === 0) return normBase;
+    return `${normBase}/${cleanedSegments.join('/')}`;
+  }
+
   const usesBackslash = base.includes('\\') && !base.startsWith('content://');
   const sep = usesBackslash ? '\\' : '/';
   const cleanedBase = base.replace(/[\\/]+$/, '');
@@ -88,27 +215,249 @@ export function joinFsPath(base: string, ...segments: string[]): string {
 }
 
 export function basenameFsPath(targetPath: string): string {
+  if (isSafVirtualPath(targetPath)) {
+    const rest = normalizeSafVirtualPath(targetPath).slice(
+      ANDROID_SAF_SCHEME.length
+    );
+    const idx = rest.lastIndexOf('/');
+    return idx === -1 ? rest : rest.slice(idx + 1);
+  }
   const normalized = targetPath.replace(/[\\/]+$/, '');
   const idx = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'));
   return idx === -1 ? normalized : normalized.slice(idx + 1);
 }
 
 export function dirnameFsPath(targetPath: string): string {
+  if (isSafVirtualPath(targetPath)) {
+    const rest = normalizeSafVirtualPath(targetPath).slice(
+      ANDROID_SAF_SCHEME.length
+    );
+    const idx = rest.lastIndexOf('/');
+    return idx === -1
+      ? ANDROID_SAF_SCHEME.slice(0, -1)
+      : `${ANDROID_SAF_SCHEME}${rest.slice(0, idx)}`;
+  }
   const normalized = targetPath.replace(/[\\/]+$/, '');
   const idx = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'));
   return idx === -1 ? '' : normalized.slice(0, idx);
 }
 
+interface CachedSafEntry {
+  kind: 'Dir' | 'File';
+  uri: FsUri;
+  lastModified: string | null;
+}
+
 /**
- * Default production Tauri v2 FileSystem & Native Dialog Backend
- * Uses `@tauri-apps/plugin-dialog` (`open({ directory: true, recursive: true })` on desktop,
- * with automatic fallback to `.scrivx` file picker on Android where `directory: true` throws `FolderPickerNotImplemented`)
- * and `@tauri-apps/plugin-fs` (`readDir`, `readTextFile`, `writeTextFile`, `mkdir`, `remove`, `exists`, `stat`).
+ * Default production Tauri v2 FileSystem & Native Folder Picker Backend:
+ * - On Android: Uses `tauri-plugin-android-fs` (`showOpenDirPicker` -> `ACTION_OPEN_DOCUMENT_TREE`
+ *   native Android Folder Picker + `persistPickerUriPermission` + full SAF `FsUri` directory I/O).
+ * - On Desktop (Windows/macOS/Linux): Uses `@tauri-apps/plugin-dialog` (`open({ directory: true })`)
+ *   and `@tauri-apps/plugin-fs`.
  */
 export class TauriPluginFsBackend implements LocalFsBackend {
+  private readonly androidSafOverride?: AndroidSafApiAdapter;
+  private readonly safEntryCache = new Map<string, CachedSafEntry>();
+
+  constructor(androidSafOverride?: AndroidSafApiAdapter) {
+    this.androidSafOverride = androidSafOverride;
+  }
+
+  private isAndroidRuntime(): boolean {
+    if (this.androidSafOverride) {
+      return this.androidSafOverride.isAndroid();
+    }
+    if (typeof window === 'undefined') return false;
+    const win = window as unknown as {
+      __TAURI_ANDROID_FS_PLUGIN_INTERNALS__?: { isAndroid?: boolean };
+    };
+    return Boolean(win.__TAURI_ANDROID_FS_PLUGIN_INTERNALS__?.isAndroid);
+  }
+
+  private async getAndroidSaf(): Promise<AndroidSafApiAdapter> {
+    if (this.androidSafOverride) {
+      return this.androidSafOverride;
+    }
+    const mod = await import('tauri-plugin-android-fs-api');
+    return mod;
+  }
+
+  private invalidateSafCachePrefix(normSafPath: string): void {
+    const prefix = `${normSafPath}/`;
+    for (const key of Array.from(this.safEntryCache.keys())) {
+      if (key === normSafPath || key.startsWith(prefix)) {
+        this.safEntryCache.delete(key);
+      }
+    }
+  }
+
+  private findRegisteredSafRoot(normSafPath: string): {
+    rootKey: string;
+    rootUri: FsUri;
+    relativePath: string;
+  } {
+    const roots = loadPersistedSafRoots();
+    let bestKey: string | null = null;
+
+    for (const key of Object.keys(roots)) {
+      const normKey = normalizeSafVirtualPath(key);
+      if (
+        normSafPath === normKey ||
+        normSafPath.startsWith(`${normKey}/`)
+      ) {
+        if (!bestKey || normKey.length > bestKey.length) {
+          bestKey = normKey;
+        }
+      }
+    }
+
+    if (!bestKey) {
+      throw new Error(
+        `Android 폴더 접근 권한 정보를 찾을 수 없습니다 (${normSafPath}). 폴더 열기 버튼으로 폴더를 다시 선택해 주세요.`
+      );
+    }
+
+    const relativePath =
+      normSafPath === bestKey ? '' : normSafPath.slice(bestKey.length + 1);
+
+    return {
+      rootKey: bestKey,
+      rootUri: roots[bestKey],
+      relativePath,
+    };
+  }
+
+  private async resolveSafEntry(
+    targetPath: string
+  ): Promise<CachedSafEntry | null> {
+    const normSafPath = normalizeSafVirtualPath(targetPath);
+    const cached = this.safEntryCache.get(normSafPath);
+    if (cached) {
+      return cached;
+    }
+
+    const { rootKey, rootUri, relativePath } =
+      this.findRegisteredSafRoot(normSafPath);
+
+    if (!relativePath) {
+      const rootEntry: CachedSafEntry = {
+        kind: 'Dir',
+        uri: rootUri,
+        lastModified: null,
+      };
+      this.safEntryCache.set(rootKey, rootEntry);
+      return rootEntry;
+    }
+
+    const saf = await this.getAndroidSaf();
+    const segments = relativePath.split('/').filter(Boolean);
+    let currentPath = rootKey;
+    let currentDirUri = rootUri;
+
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i];
+      const nextPath = `${currentPath}/${seg}`;
+      const stepCached = this.safEntryCache.get(nextPath);
+
+      if (stepCached) {
+        if (i < segments.length - 1) {
+          if (stepCached.kind !== 'Dir') return null;
+          currentPath = nextPath;
+          currentDirUri = stepCached.uri;
+          continue;
+        }
+        return stepCached;
+      }
+
+      let dirChildren: EntryMetadataWithUri[];
+      try {
+        dirChildren = await saf.readDir(currentDirUri);
+      } catch {
+        return null;
+      }
+
+      for (const child of dirChildren) {
+        this.safEntryCache.set(`${currentPath}/${child.name}`, {
+          kind: child.type,
+          uri: child.uri,
+          lastModified: child.lastModified
+            ? new Date(child.lastModified).toISOString()
+            : null,
+        });
+      }
+
+      const matched =
+        dirChildren.find((c) => c.name === seg) ??
+        dirChildren.find((c) => c.name.toLowerCase() === seg.toLowerCase());
+
+      if (!matched) {
+        return null;
+      }
+
+      const resolved: CachedSafEntry = {
+        kind: matched.type,
+        uri: matched.uri,
+        lastModified: matched.lastModified
+          ? new Date(matched.lastModified).toISOString()
+          : null,
+      };
+      this.safEntryCache.set(`${currentPath}/${seg}`, resolved);
+
+      if (i < segments.length - 1) {
+        if (resolved.kind !== 'Dir') return null;
+        currentPath = `${currentPath}/${matched.name}`;
+        currentDirUri = resolved.uri;
+      } else {
+        return resolved;
+      }
+    }
+
+    return null;
+  }
+
   async pickDirectory(
     title = '기기 내 Scrivener (.scriv) 프로젝트 폴더 선택'
   ): Promise<string | null> {
+    if (this.isAndroidRuntime()) {
+      const saf = await this.getAndroidSaf();
+      try {
+        const pickedUri = await saf.showOpenDirPicker();
+        if (!pickedUri) return null;
+
+        await saf.persistPickerUriPermission(pickedUri).catch(() => {
+          // Non-fatal if a third-party provider does not support persistable grants;
+          // session grant remains valid until process exit.
+        });
+
+        const folderName = await saf
+          .getName(pickedUri)
+          .catch(() => 'ScrivProject.scriv');
+        const readableSubpath = extractReadableSubpathFromSafUri(
+          pickedUri.uri,
+          folderName
+        );
+        const virtualRoot = normalizeSafVirtualPath(
+          `${ANDROID_SAF_SCHEME}${readableSubpath}`
+        );
+
+        savePersistedSafRoot(virtualRoot, pickedUri);
+        this.invalidateSafCachePrefix(virtualRoot);
+        this.safEntryCache.set(virtualRoot, {
+          kind: 'Dir',
+          uri: pickedUri,
+          lastModified: new Date().toISOString(),
+        });
+
+        return virtualRoot;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/cancelled|canceled/i.test(msg)) {
+          return null;
+        }
+        throw err;
+      }
+    }
+
     const { open } = await import('@tauri-apps/plugin-dialog');
     try {
       const selected = await open({
@@ -125,34 +474,35 @@ export class TauriPluginFsBackend implements LocalFsBackend {
       if (/cancelled|canceled/i.test(msg)) {
         return null;
       }
-      // On Android, tauri-plugin-dialog throws FolderPickerNotImplemented when directory: true.
-      // Automatically fall back to picking the inner .scrivx file, which validateProjectFolder resolves to its parent .scriv folder.
-      if (/folder picker|not implemented|directory/i.test(msg)) {
-        try {
-          const pickedFile = await open({
-            directory: false,
-            multiple: false,
-            title: '.scriv 폴더 안의 .scrivx 파일을 선택해 주세요',
-          });
-          if (!pickedFile) return null;
-          const rawFile = Array.isArray(pickedFile)
-            ? pickedFile[0] ?? null
-            : pickedFile;
-          return rawFile ? normalizePickedAndroidPath(rawFile) : null;
-        } catch (innerErr) {
-          const innerMsg =
-            innerErr instanceof Error ? innerErr.message : String(innerErr);
-          if (/cancelled|canceled/i.test(innerMsg)) {
-            return null;
-          }
-          throw innerErr;
-        }
-      }
       throw err;
     }
   }
 
   async readDir(dirPath: string): Promise<LocalDirEntry[]> {
+    if (isSafVirtualPath(dirPath)) {
+      const normPath = normalizeSafVirtualPath(dirPath);
+      const saf = await this.getAndroidSaf();
+      const target = await this.resolveSafEntry(normPath);
+      if (!target || target.kind !== 'Dir') {
+        throw new Error(`폴더를 읽을 수 없습니다: ${dirPath}`);
+      }
+      const entries = await saf.readDir(target.uri);
+      for (const e of entries) {
+        this.safEntryCache.set(`${normPath}/${e.name}`, {
+          kind: e.type,
+          uri: e.uri,
+          lastModified: e.lastModified
+            ? new Date(e.lastModified).toISOString()
+            : null,
+        });
+      }
+      return entries.map((e) => ({
+        name: e.name,
+        isDirectory: e.type === 'Dir',
+        isFile: e.type === 'File',
+      }));
+    }
+
     const { readDir } = await import('@tauri-apps/plugin-fs');
     const entries = await readDir(dirPath);
     return entries.map((e) => ({
@@ -163,31 +513,149 @@ export class TauriPluginFsBackend implements LocalFsBackend {
   }
 
   async readTextFile(filePath: string): Promise<string> {
+    if (isSafVirtualPath(filePath)) {
+      const saf = await this.getAndroidSaf();
+      const target = await this.resolveSafEntry(filePath);
+      if (!target || target.kind !== 'File') {
+        throw new Error(`로컬 파일을 찾을 수 없습니다: ${filePath}`);
+      }
+      return saf.readTextFile(target.uri);
+    }
+
     const { readTextFile } = await import('@tauri-apps/plugin-fs');
     return readTextFile(filePath);
   }
 
   async writeTextFile(filePath: string, content: string): Promise<void> {
+    if (isSafVirtualPath(filePath)) {
+      const normFile = normalizeSafVirtualPath(filePath);
+      const saf = await this.getAndroidSaf();
+      const existing = await this.resolveSafEntry(normFile);
+
+      if (existing && existing.kind === 'File') {
+        await saf.writeTextFile(existing.uri, content);
+        this.safEntryCache.set(normFile, {
+          ...existing,
+          lastModified: new Date().toISOString(),
+        });
+        return;
+      }
+
+      const { rootUri, relativePath } = this.findRegisteredSafRoot(normFile);
+      if (!relativePath) {
+        throw new Error(`유효하지 않은 파일 경로입니다: ${filePath}`);
+      }
+
+      const lastSlash = relativePath.lastIndexOf('/');
+      const relParentDir =
+        lastSlash === -1 ? '' : relativePath.slice(0, lastSlash);
+      const fileName =
+        lastSlash === -1 ? relativePath : relativePath.slice(lastSlash + 1);
+
+      const parentDirUri = relParentDir
+        ? await saf.createDir(rootUri, relParentDir)
+        : rootUri;
+
+      const createdFileUri = await saf.createNewFile(
+        parentDirUri,
+        fileName,
+        inferScrivMimeType(fileName)
+      );
+      await saf.writeTextFile(createdFileUri, content);
+
+      const parentNorm = dirnameFsPath(normFile);
+      this.invalidateSafCachePrefix(parentNorm);
+      this.safEntryCache.set(normFile, {
+        kind: 'File',
+        uri: createdFileUri,
+        lastModified: new Date().toISOString(),
+      });
+      return;
+    }
+
     const { writeTextFile } = await import('@tauri-apps/plugin-fs');
     await writeTextFile(filePath, content);
   }
 
   async mkdir(dirPath: string, recursive = true): Promise<void> {
+    if (isSafVirtualPath(dirPath)) {
+      const normDir = normalizeSafVirtualPath(dirPath);
+      const { rootUri, relativePath } = this.findRegisteredSafRoot(normDir);
+      if (!relativePath) return;
+
+      const saf = await this.getAndroidSaf();
+      const createdUri = await saf.createDir(rootUri, relativePath);
+      this.safEntryCache.set(normDir, {
+        kind: 'Dir',
+        uri: createdUri,
+        lastModified: new Date().toISOString(),
+      });
+      return;
+    }
+
     const { mkdir } = await import('@tauri-apps/plugin-fs');
     await mkdir(dirPath, { recursive });
   }
 
   async remove(targetPath: string, recursive = false): Promise<void> {
+    if (isSafVirtualPath(targetPath)) {
+      const normTarget = normalizeSafVirtualPath(targetPath);
+      const saf = await this.getAndroidSaf();
+      const existing = await this.resolveSafEntry(normTarget);
+      if (!existing) return;
+
+      if (existing.kind === 'File') {
+        await saf.removeFile(existing.uri);
+      } else if (recursive || !saf.removeEmptyDir) {
+        await saf.removeDirAll(existing.uri);
+      } else {
+        await saf.removeEmptyDir(existing.uri);
+      }
+      this.invalidateSafCachePrefix(normTarget);
+      return;
+    }
+
     const { remove } = await import('@tauri-apps/plugin-fs');
     await remove(targetPath, { recursive });
   }
 
   async exists(targetPath: string): Promise<boolean> {
+    if (isSafVirtualPath(targetPath)) {
+      try {
+        const entry = await this.resolveSafEntry(targetPath);
+        return entry !== null;
+      } catch {
+        return false;
+      }
+    }
+
     const { exists } = await import('@tauri-apps/plugin-fs');
     return exists(targetPath);
   }
 
   async stat(targetPath: string): Promise<LocalFileStat> {
+    if (isSafVirtualPath(targetPath)) {
+      const saf = await this.getAndroidSaf();
+      const entry = await this.resolveSafEntry(targetPath);
+      if (!entry) {
+        throw new Error(`경로 정보를 읽을 수 없습니다: ${targetPath}`);
+      }
+      if (entry.lastModified) {
+        return {
+          mtime: entry.lastModified,
+          isDirectory: entry.kind === 'Dir',
+        };
+      }
+      const meta = await saf.getMetadata(entry.uri);
+      const mtime = meta.lastModified
+        ? new Date(meta.lastModified).toISOString()
+        : null;
+      return {
+        mtime,
+        isDirectory: meta.type === 'Dir',
+      };
+    }
+
     const { stat } = await import('@tauri-apps/plugin-fs');
     const info = await stat(targetPath);
     return {
@@ -360,8 +828,8 @@ export class InMemoryLocalFsBackend implements LocalFsBackend {
 
 /**
  * Step 7 Section 2.2 & Section 4: `LocalFileSystemStorageProvider`
- * Directly reads & writes `.scriv` folders on Android internal storage (SAF / local paths)
- * and Windows local disks via `@tauri-apps/plugin-fs` + `@tauri-apps/plugin-dialog`.
+ * Directly reads & writes `.scriv` folders on Android internal storage (SAF Tree Picker)
+ * and Windows local disks via `tauri-plugin-android-fs` + `@tauri-apps/plugin-fs` + `@tauri-apps/plugin-dialog`.
  */
 export class LocalFileSystemStorageProvider implements StorageProvider {
   public readonly kind = 'local' as const;
@@ -376,8 +844,9 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
   }
 
   /**
-   * Opens the native folder picker (`open({ directory: true })`), resolves `.scriv` root
-   * even if the user selected the inner `.scrivx` file, and validates that a `.scrivx` blueprint exists.
+   * Opens the native folder picker (`showOpenDirPicker` on Android SAF, `open({ directory: true })` on Desktop),
+   * resolves `.scriv` root, steps into a single `.scriv` child directory if a parent folder was picked,
+   * or initializes a clean Scrivener 3 `.scriv` structure when an empty folder is chosen.
    */
   public async pickAndValidateProjectFolder(): Promise<{
     projectRoot: string;
@@ -395,10 +864,10 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
     projectName: string;
     scrivxFileName: string;
   }> {
-    let projectRoot = normalizePickedAndroidPath(selectedPath).replace(
-      /[\\/]+$/,
-      ''
-    );
+    let projectRoot = normalizePickedAndroidPath(selectedPath);
+    if (!isSafVirtualPath(projectRoot)) {
+      projectRoot = projectRoot.replace(/[\\/]+$/, '');
+    }
 
     if (projectRoot.toLowerCase().endsWith('.scrivx')) {
       projectRoot = dirnameFsPath(projectRoot);
@@ -409,14 +878,67 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
       throw new Error(`선택한 로컬 폴더에 접근할 수 없습니다: ${projectRoot}`);
     }
 
-    const entries = await this.backend.readDir(projectRoot);
-    const scrivxEntry = entries.find(
+    let entries = await this.backend.readDir(projectRoot);
+    let scrivxEntry = entries.find(
       (e) => e.isFile && e.name.toLowerCase().endsWith('.scrivx')
     );
 
+    // Smart Subfolder Resolution: if user picked a parent folder containing a single .scriv directory
+    // (or a single child directory that holds .scrivx), automatically step into it.
+    if (!scrivxEntry) {
+      const scrivDirs = entries.filter(
+        (e) => e.isDirectory && e.name.toLowerCase().endsWith('.scriv')
+      );
+      const allDirs = entries.filter((e) => e.isDirectory);
+      const candidateSubdir =
+        scrivDirs.length === 1
+          ? scrivDirs[0]
+          : allDirs.length === 1 && entries.length === 1
+            ? allDirs[0]
+            : null;
+
+      if (candidateSubdir) {
+        const subRoot = joinFsPath(projectRoot, candidateSubdir.name);
+        const subEntries = await this.backend
+          .readDir(subRoot)
+          .catch(() => [] as LocalDirEntry[]);
+        const subScrivx = subEntries.find(
+          (e) => e.isFile && e.name.toLowerCase().endsWith('.scrivx')
+        );
+        if (subScrivx) {
+          projectRoot = subRoot;
+          entries = subEntries;
+          scrivxEntry = subScrivx;
+        }
+      }
+    }
+
+    // Empty Folder Initialization: if user created/selected a completely empty folder,
+    // automatically initialize a clean Scrivener 3 (.scrivx + Files/Data) project inside it!
+    if (!scrivxEntry && entries.length === 0) {
+      const rawFolderName = basenameFsPath(projectRoot) || 'NewProject.scriv';
+      const baseTitle =
+        rawFolderName.replace(/\.scriv$/i, '').trim() || 'NewProject';
+      const initScrivxName = `${baseTitle}.scrivx`;
+
+      await this.backend.mkdir(joinFsPath(projectRoot, 'Files', 'Data'), true);
+      await this.backend.writeTextFile(
+        joinFsPath(projectRoot, initScrivxName),
+        EMPTY_SCRIVX_XML
+      );
+
+      return {
+        projectRoot,
+        projectName: rawFolderName.toLowerCase().endsWith('.scriv')
+          ? rawFolderName
+          : `${baseTitle}.scriv`,
+        scrivxFileName: initScrivxName,
+      };
+    }
+
     if (!scrivxEntry) {
       throw new Error(
-        '선택한 폴더 내부에 유효한 Scrivener(.scrivx) 파일이 존재하지 않습니다.'
+        '선택한 폴더 내부에 유효한 Scrivener(.scrivx) 파일이 존재하지 않습니다. (.scriv 프로젝트 폴더 또는 비어 있는 새 폴더를 선택해 주세요.)'
       );
     }
 

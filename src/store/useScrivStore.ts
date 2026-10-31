@@ -3,12 +3,15 @@ import {
   BinderItem,
   ConflictResolutionStrategy,
   DesktopLayoutMode,
+  DEFAULT_AUTO_SAVE_INTERVAL_SEC,
   DocumentData,
   DriveProjectMapping,
   DriveScrivFolderSummary,
   EditorSettings,
   GoogleDriveAccountStatus,
+  LanguagePreference,
   MobilePane,
+  normalizeAutoSaveIntervalSec,
   RecentLocalProject,
   StorageBackendKind,
   SyncConflictInfo,
@@ -90,20 +93,57 @@ import {
   touchItemModified,
 } from '../utils/treeUtils';
 
-const DEFAULT_SETTINGS: EditorSettings = {
+export const DEFAULT_SETTINGS: EditorSettings = {
   counterMode: 'chars',
+  autoSaveEnabled: true,
+  autoSaveIntervalSec: DEFAULT_AUTO_SAVE_INTERVAL_SEC,
+  language: 'system',
 };
+
+function normalizeEditorSettings(
+  partial?: Partial<EditorSettings>,
+  base: EditorSettings = DEFAULT_SETTINGS
+): EditorSettings {
+  if (!partial) return { ...base };
+  const counterMode =
+    partial.counterMode === 'chars' ||
+    partial.counterMode === 'charsNoSpace' ||
+    partial.counterMode === 'words'
+      ? partial.counterMode
+      : base.counterMode;
+  const autoSaveEnabled =
+    typeof partial.autoSaveEnabled === 'boolean'
+      ? partial.autoSaveEnabled
+      : base.autoSaveEnabled;
+  const autoSaveIntervalSec =
+    partial.autoSaveIntervalSec !== undefined
+      ? normalizeAutoSaveIntervalSec(partial.autoSaveIntervalSec)
+      : base.autoSaveIntervalSec;
+  const language: LanguagePreference =
+    partial.language === 'system' ||
+    partial.language === 'ko' ||
+    partial.language === 'en'
+      ? partial.language
+      : base.language;
+  return {
+    counterMode,
+    autoSaveEnabled,
+    autoSaveIntervalSec,
+    language,
+  };
+}
 
 const DEFAULT_DRAFT_ID = EMPTY_BINDER[0].uuid;
 const INITIAL_DRAFT_ID = INITIAL_MOCK_BINDER[0].uuid;
 const INITIAL_SHEET_ID = 'B1000000-0000-4000-8000-000000000101';
-export const SYNC_DEBOUNCE_MS = 3000;
+export const SYNC_DEBOUNCE_MS = DEFAULT_AUTO_SAVE_INTERVAL_SEC * 1000;
 
 let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let customDriveClientOverride: GoogleDriveApiClient | null = null;
 let customLocalProviderOverride: LocalFileSystemStorageProvider | null = null;
 let defaultLocalProviderInstance: LocalFileSystemStorageProvider | null = null;
 let pendingLocalIoChain: Promise<void> = Promise.resolve();
+const pendingLocalDeletedUuids = new Set<string>();
 let isSyncInFlight = false;
 
 export function setCustomDriveClientForTesting(
@@ -289,7 +329,11 @@ interface ScrivStoreState {
 
   // Lifecycle & Persistence
   hydrateFromStorage: () => Promise<void>;
-  persistSnapshot: (options?: { scheduleSync?: boolean; immediateSync?: boolean }) => void;
+  persistSnapshot: (options?: {
+    scheduleSync?: boolean;
+    immediateSync?: boolean;
+    resetTimer?: boolean;
+  }) => void;
   flushToLocalIndexedDbNow: () => Promise<void>;
   resetToMockProject: () => Promise<void>;
 
@@ -442,6 +486,121 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   },
 
   flushLocalDiskWrites: async () => {
+    if (syncDebounceTimer && get().storageKind === 'local') {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+
+    const initial = get();
+    if (initial.storageKind === 'local' && initial.localProjectRoot) {
+      const hasDirty =
+        countDirtyItems(initial.syncItems) > 0 ||
+        pendingLocalDeletedUuids.size > 0;
+      if (hasDirty) {
+        await enqueueLocalDiskIo(async () => {
+          const cur = get();
+          if (cur.storageKind !== 'local' || !cur.localProjectRoot) return;
+
+          const rootPath = cur.localProjectRoot;
+          const provider = resolveLocalStorageProvider();
+          const dirtyEntries = Object.values(cur.syncItems).filter(
+            (item) => item.dirty
+          );
+          const toDelete = Array.from(pendingLocalDeletedUuids);
+          for (const id of toDelete) {
+            pendingLocalDeletedUuids.delete(id);
+          }
+
+          const docPayloadsByUuid = new Map<
+            string,
+            {
+              contentRtf?: string;
+              synopsisTxt?: string;
+              notesRtf?: string;
+            }
+          >();
+
+          for (const item of dirtyEntries) {
+            if (!item.uuid || item.kind === 'scrivx') continue;
+            const raw =
+              cur.rawFiles[item.uuid] ??
+              cur.rawFiles[item.uuid.toUpperCase()] ??
+              cur.rawFiles[item.uuid.toLowerCase()];
+            if (!raw) continue;
+            const existingPayload = docPayloadsByUuid.get(item.uuid) ?? {};
+            if (item.kind === 'content') {
+              existingPayload.contentRtf = raw.contentRtf;
+            } else if (item.kind === 'synopsis') {
+              existingPayload.synopsisTxt = raw.synopsisTxt;
+            } else if (item.kind === 'notes') {
+              existingPayload.notesRtf = raw.notesRtf;
+            }
+            docPayloadsByUuid.set(item.uuid, existingPayload);
+          }
+
+          await Promise.all(
+            Array.from(docPayloadsByUuid.entries()).map(([docUuid, payload]) =>
+              provider.writeDoc(rootPath, docUuid, payload)
+            )
+          );
+
+          if (toDelete.length > 0) {
+            await Promise.all(
+              toDelete.map((id) => provider.deleteDoc(rootPath, id))
+            );
+          }
+
+          let backupFileName: string | null | undefined;
+          const scrivxDirty = dirtyEntries.find((i) => i.kind === 'scrivx');
+          if (scrivxDirty) {
+            const res = await provider.writeScrivx(rootPath, cur.rawScrivxXml, {
+              createBackup: Boolean(scrivxDirty.requiresBackup),
+            });
+            backupFileName = res.backupFileName;
+          }
+
+          const flushedModTimes = new Map(
+            dirtyEntries.map((i) => [i.key, i.localModifiedTime])
+          );
+
+          set((s) => {
+            const nextSyncItems: Record<string, SyncItemRecord> = {
+              ...s.syncItems,
+            };
+            for (const [key, flushedTime] of flushedModTimes.entries()) {
+              const currentItem = nextSyncItems[key];
+              if (
+                currentItem &&
+                currentItem.localModifiedTime === flushedTime
+              ) {
+                nextSyncItems[key] = {
+                  ...currentItem,
+                  dirty: false,
+                  localModifiedTime: null,
+                  requiresBackup: false,
+                };
+              }
+            }
+            const remainingDirty =
+              countDirtyItems(nextSyncItems) + pendingLocalDeletedUuids.size;
+            return {
+              syncItems: nextSyncItems,
+              ...(backupFileName ? { lastBackupScrivxName: backupFileName } : {}),
+              driveStatus: {
+                ...s.driveStatus,
+                dirtyCount: remainingDirty,
+                syncState: remainingDirty > 0 ? 'pending' : 'synced',
+                lastSyncedAt: new Date().toISOString(),
+                errorMessage: null,
+              },
+            };
+          });
+
+          get().persistSnapshot({ scheduleSync: false });
+        });
+      }
+    }
+
     await pendingLocalIoChain;
   },
 
@@ -591,8 +750,8 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
 
     const nextSyncItems = hydratedState.syncItems ?? {};
     const effectiveStorageKind = hydratedState.storageKind ?? 'gdrive';
-    const dirtyCount =
-      effectiveStorageKind === 'local' ? 0 : countDirtyItems(nextSyncItems);
+    const dirtyCount = countDirtyItems(nextSyncItems);
+    const hydratedSettings = normalizeEditorSettings(savedSettings, get().settings);
 
     const isOAuthConnected = Boolean(savedAuth && savedAuth.mode === 'oauth');
     const driveMode: GoogleDriveAccountStatus['mode'] =
@@ -612,18 +771,16 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         dirtyCount,
         syncState:
           effectiveStorageKind === 'local'
-            ? 'synced'
+            ? dirtyCount > 0
+              ? 'pending'
+              : 'synced'
             : !isOAuthConnected || !isOnline
               ? 'offline'
               : dirtyCount > 0
                 ? 'pending'
                 : 'synced',
       },
-      ...(savedSettings?.counterMode
-        ? {
-            settings: { counterMode: savedSettings.counterMode },
-          }
-        : {}),
+      settings: hydratedSettings,
     });
 
     if (isOAuthConnected && isOnline) {
@@ -631,10 +788,18 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }
 
     if (
+      effectiveStorageKind === 'local' &&
+      hydratedState.localProjectRoot &&
+      dirtyCount > 0 &&
+      hydratedSettings.autoSaveEnabled
+    ) {
+      void get().flushLocalDiskWrites();
+    } else if (
       effectiveStorageKind === 'gdrive' &&
       isOAuthConnected &&
       isOnline &&
-      dirtyCount > 0
+      dirtyCount > 0 &&
+      hydratedSettings.autoSaveEnabled
     ) {
       void get().flushSyncQueue();
     }
@@ -677,14 +842,69 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }
 
     if (state.storageKind === 'local') {
+      if (hasRealProjectOrContent) {
+        void syncQueueRecordsToDb(projectKey, state.syncItems);
+      }
+      if (!state.localProjectRoot) {
+        return;
+      }
+      const localDirtyCount =
+        countDirtyItems(state.syncItems) + pendingLocalDeletedUuids.size;
+      if (localDirtyCount === 0) {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        set((s) => ({
+          driveStatus: {
+            ...s.driveStatus,
+            dirtyCount: 0,
+            syncState: 'synced',
+          },
+        }));
+        return;
+      }
+
+      if (options.immediateSync) {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        void get().flushLocalDiskWrites();
+        return;
+      }
+
       set((s) => ({
         driveStatus: {
           ...s.driveStatus,
-          dirtyCount: 0,
-          syncState: 'synced',
-          lastSyncedAt: new Date().toISOString(),
+          dirtyCount: localDirtyCount,
+          syncState: 'pending',
         },
       }));
+
+      if (!state.settings.autoSaveEnabled) {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        return;
+      }
+
+      if (options.scheduleSync !== false) {
+        if (options.resetTimer && syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        if (!syncDebounceTimer) {
+          const intervalMs = state.settings.autoSaveIntervalSec * 1000;
+          syncDebounceTimer = setTimeout(() => {
+            syncDebounceTimer = null;
+            if (get().settings.autoSaveEnabled) {
+              void get().flushLocalDiskWrites();
+            }
+          }, intervalMs);
+        }
+      }
       return;
     }
 
@@ -725,6 +945,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }
 
     if (dirtyCount === 0) {
+      if (syncDebounceTimer) {
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = null;
+      }
       set((s) => ({
         driveStatus: {
           ...s.driveStatus,
@@ -744,23 +968,36 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       return;
     }
 
-    if (options.scheduleSync !== false) {
-      set((s) => ({
-        driveStatus: {
-          ...s.driveStatus,
-          dirtyCount,
-          syncState: isSyncInFlight ? 'syncing' : 'pending',
-        },
-      }));
+    set((s) => ({
+      driveStatus: {
+        ...s.driveStatus,
+        dirtyCount,
+        syncState: isSyncInFlight ? 'syncing' : 'pending',
+      },
+    }));
 
+    if (!state.settings.autoSaveEnabled) {
       if (syncDebounceTimer) {
         clearTimeout(syncDebounceTimer);
-      }
-      // Step 5 Section 2.3: 3-second Debounce after typing stops
-      syncDebounceTimer = setTimeout(() => {
         syncDebounceTimer = null;
-        void get().flushSyncQueue();
-      }, SYNC_DEBOUNCE_MS);
+      }
+      return;
+    }
+
+    if (options.scheduleSync !== false) {
+      if (options.resetTimer && syncDebounceTimer) {
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = null;
+      }
+      if (!syncDebounceTimer) {
+        const intervalMs = state.settings.autoSaveIntervalSec * 1000;
+        syncDebounceTimer = setTimeout(() => {
+          syncDebounceTimer = null;
+          if (get().settings.autoSaveEnabled) {
+            void get().flushSyncQueue();
+          }
+        }, intervalMs);
+      }
     }
   },
 
@@ -768,6 +1005,13 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     if (syncDebounceTimer) {
       clearTimeout(syncDebounceTimer);
       syncDebounceTimer = null;
+    }
+    if (
+      get().storageKind === 'local' &&
+      get().localProjectRoot &&
+      get().settings.autoSaveEnabled
+    ) {
+      await get().flushLocalDiskWrites();
     }
     await pendingLocalIoChain;
     const state = get();
@@ -811,6 +1055,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       clearTimeout(syncDebounceTimer);
       syncDebounceTimer = null;
     }
+    pendingLocalDeletedUuids.clear();
     resetDemoDriveCloud();
     await clearCachedProject('project:demo-proj-voyage');
     const freshHydrated = hydrateBundleFromScrivenerFiles(
@@ -885,7 +1130,8 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       online &&
       get().driveStatus.connected &&
       !get().activeConflict &&
-      countDirtyItems(get().syncItems) > 0
+      countDirtyItems(get().syncItems) > 0 &&
+      get().settings.autoSaveEnabled
     ) {
       void get().flushSyncQueue();
     }
@@ -982,9 +1228,16 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       countDirtyItems(state.syncItems) > 0
     ) {
       await get().flushSyncQueue();
+    } else if (
+      state.storageKind === 'local' &&
+      state.localProjectRoot &&
+      (countDirtyItems(state.syncItems) > 0 || pendingLocalDeletedUuids.size > 0)
+    ) {
+      await get().flushLocalDiskWrites();
     }
 
     await pendingLocalIoChain;
+    pendingLocalDeletedUuids.clear();
     const provider = resolveLocalStorageProvider();
     const loaded = await openLocalScrivProjectBundle(provider, projectRoot);
     const updatedRecents = recordRecentLocalProject({
@@ -1160,6 +1413,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
 
     // Flush current project dirty queue before switching projects if possible
     if (
+      state.storageKind === 'local' &&
+      state.localProjectRoot &&
+      (countDirtyItems(state.syncItems) > 0 || pendingLocalDeletedUuids.size > 0)
+    ) {
+      await get().flushLocalDiskWrites();
+    } else if (
       state.driveStatus.connected &&
       state.driveStatus.isOnline &&
       !state.activeConflict &&
@@ -1313,7 +1572,9 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           errorMessage: null,
         },
       }));
-      get().persistSnapshot({ scheduleSync: false });
+      get().persistSnapshot({
+        scheduleSync: remainingDirty > 0 && get().settings.autoSaveEnabled,
+      });
     } catch (err) {
       set((s) => ({
         driveStatus: {
@@ -1332,15 +1593,26 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
 
   syncNow: async () => {
     const state = get();
-    await state.flushToLocalIndexedDbNow();
 
     if (state.storageKind === 'local' && state.localProjectRoot) {
-      const provider = resolveLocalStorageProvider();
-      await enqueueLocalDiskIo(async () => {
-        await provider.writeScrivx(state.localProjectRoot!, state.rawScrivxXml, {
-          createBackup: false,
+      const hadDirty =
+        countDirtyItems(state.syncItems) > 0 ||
+        pendingLocalDeletedUuids.size > 0;
+      if (hadDirty) {
+        await get().flushLocalDiskWrites();
+      } else {
+        const provider = resolveLocalStorageProvider();
+        await enqueueLocalDiskIo(async () => {
+          await provider.writeScrivx(
+            state.localProjectRoot!,
+            get().rawScrivxXml,
+            {
+              createBackup: false,
+            }
+          );
         });
-      });
+      }
+      await get().flushToLocalIndexedDbNow();
       set((s) => ({
         driveStatus: {
           ...s.driveStatus,
@@ -1352,6 +1624,8 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       }));
       return;
     }
+
+    await state.flushToLocalIndexedDbNow();
 
     if (!state.driveStatus.connected || !state.driveStatus.isOnline) {
       return;
@@ -1402,6 +1676,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       clearTimeout(syncDebounceTimer);
       syncDebounceTimer = null;
     }
+    pendingLocalDeletedUuids.clear();
     await clearAllOfflineCachesFromDb();
     set((state) => {
       const clearedSyncItems: Record<string, SyncItemRecord> = {};
@@ -1833,7 +2108,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     // Flush dirty files immediately when navigating to another folder/sheet
     get().persistSnapshot({
       scheduleSync: false,
-      immediateSync: hadDirty,
+      immediateSync: hadDirty && state.settings.autoSaveEnabled,
     });
   },
 
@@ -1854,7 +2129,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     // Step 5 Section 2.3: Upload dirty files immediately when moving to another document
     get().persistSnapshot({
       scheduleSync: false,
-      immediateSync: switchingDocument,
+      immediateSync: switchingDocument && state.settings.autoSaveEnabled,
     });
   },
 
@@ -1945,20 +2220,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       expandedFolderIds: [...state.expandedFolderIds, createdItem.uuid],
     });
 
-    if (state.storageKind === 'local' && state.localProjectRoot) {
-      const rootPath = state.localProjectRoot;
-      void enqueueLocalDiskIo(async () => {
-        const res = await resolveLocalStorageProvider().writeScrivx(
-          rootPath,
-          nextXml,
-          { createBackup: true }
-        );
-        if (res.backupFileName) {
-          set({ lastBackupScrivxName: res.backupFileName });
-        }
-      });
-    }
-
     get().persistSnapshot();
     return createdItem.uuid;
   },
@@ -1996,20 +2257,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         ])
       ),
     });
-
-    if (state.storageKind === 'local' && state.localProjectRoot) {
-      const rootPath = state.localProjectRoot;
-      void enqueueLocalDiskIo(async () => {
-        const res = await resolveLocalStorageProvider().writeScrivx(
-          rootPath,
-          nextXml,
-          { createBackup: true }
-        );
-        if (res.backupFileName) {
-          set({ lastBackupScrivxName: res.backupFileName });
-        }
-      });
-    }
 
     get().persistSnapshot();
     return createdItem.uuid;
@@ -2072,21 +2319,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       isDistractionFree: false,
     });
 
-    if (state.storageKind === 'local' && state.localProjectRoot) {
-      const rootPath = state.localProjectRoot;
-      const sheetUuid = createdItem.uuid;
-      void enqueueLocalDiskIo(async () => {
-        const provider = resolveLocalStorageProvider();
-        const res = await provider.writeScrivx(rootPath, nextXml, {
-          createBackup: true,
-        });
-        await provider.writeDoc(rootPath, sheetUuid, { contentRtf: emptyRtf });
-        if (res.backupFileName) {
-          set({ lastBackupScrivxName: res.backupFileName });
-        }
-      });
-    }
-
     get().persistSnapshot();
     return createdItem.uuid;
   },
@@ -2115,20 +2347,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       binder: nextBinder,
       syncItems: nextSyncItems,
     });
-
-    if (state.storageKind === 'local' && state.localProjectRoot) {
-      const rootPath = state.localProjectRoot;
-      void enqueueLocalDiskIo(async () => {
-        const res = await resolveLocalStorageProvider().writeScrivx(
-          rootPath,
-          nextXml,
-          { createBackup: true }
-        );
-        if (res.backupFileName) {
-          set({ lastBackupScrivxName: res.backupFileName });
-        }
-      });
-    }
 
     get().persistSnapshot();
   },
@@ -2197,28 +2415,16 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     });
 
     if (state.storageKind === 'local' && state.localProjectRoot) {
-      const rootPath = state.localProjectRoot;
-      const toRemove = [...permanentlyRemovedUuids];
-      void enqueueLocalDiskIo(async () => {
-        const provider = resolveLocalStorageProvider();
-        const res = await provider.writeScrivx(rootPath, nextXml, {
-          createBackup: true,
-        });
-        if (toRemove.length > 0) {
-          await Promise.all(
-            toRemove.map((id) => provider.deleteDoc(rootPath, id))
-          );
-        }
-        if (res.backupFileName) {
-          set({ lastBackupScrivxName: res.backupFileName });
-        }
-      });
+      for (const id of permanentlyRemovedUuids) {
+        pendingLocalDeletedUuids.add(id);
+      }
     } else if (
       permanentlyRemovedUuids.length > 0 &&
       state.storageKind === 'gdrive' &&
       state.driveMapping &&
       state.driveStatus.connected &&
-      state.driveStatus.isOnline
+      state.driveStatus.isOnline &&
+      state.settings.autoSaveEnabled
     ) {
       const client = get().getDriveClient();
       if (client) {
@@ -2254,20 +2460,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       binder: nextBinder,
       syncItems: nextSyncItems,
     });
-
-    if (state.storageKind === 'local' && state.localProjectRoot) {
-      const rootPath = state.localProjectRoot;
-      void enqueueLocalDiskIo(async () => {
-        const res = await resolveLocalStorageProvider().writeScrivx(
-          rootPath,
-          nextXml,
-          { createBackup: true }
-        );
-        if (res.backupFileName) {
-          set({ lastBackupScrivxName: res.backupFileName });
-        }
-      });
-    }
 
     get().persistSnapshot();
   },
@@ -2321,26 +2513,16 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     });
 
     if (state.storageKind === 'local' && state.localProjectRoot) {
-      const rootPath = state.localProjectRoot;
-      const toRemove = [...permanentlyRemovedUuids];
-      void enqueueLocalDiskIo(async () => {
-        const provider = resolveLocalStorageProvider();
-        const res = await provider.writeScrivx(rootPath, nextXml, {
-          createBackup: true,
-        });
-        await Promise.all(
-          toRemove.map((id) => provider.deleteDoc(rootPath, id))
-        );
-        if (res.backupFileName) {
-          set({ lastBackupScrivxName: res.backupFileName });
-        }
-      });
+      for (const id of permanentlyRemovedUuids) {
+        pendingLocalDeletedUuids.add(id);
+      }
     } else if (
       permanentlyRemovedUuids.length > 0 &&
       state.storageKind === 'gdrive' &&
       state.driveMapping &&
       state.driveStatus.connected &&
-      state.driveStatus.isOnline
+      state.driveStatus.isOnline &&
+      state.settings.autoSaveEnabled
     ) {
       const client = get().getDriveClient();
       if (client) {
@@ -2361,12 +2543,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   },
 
   updateSheetContent: (uuid, content) => {
-    let localWritePayload: {
-      rootPath: string;
-      nextXml: string;
-      encodedRtf: string;
-    } | null = null;
-
     set((state) => {
       const upperUuid = uuid.toUpperCase();
       const existingDoc = state.documents[uuid] ?? {
@@ -2385,14 +2561,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
 
       const encodedRtf = encodePlainTextToRtf(content);
       const nextXml = touchBinderItemModifiedInScrivx(state.rawScrivxXml, uuid);
-
-      if (state.storageKind === 'local' && state.localProjectRoot) {
-        localWritePayload = {
-          rootPath: state.localProjectRoot,
-          nextXml,
-          encodedRtf,
-        };
-      }
 
       let nextSyncItems = markSyncItemDirty(state.syncItems, {
         key: `${upperUuid}:content`,
@@ -2428,30 +2596,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       };
     });
 
-    if (localWritePayload) {
-      const { rootPath, nextXml, encodedRtf } = localWritePayload as {
-        rootPath: string;
-        nextXml: string;
-        encodedRtf: string;
-      };
-      void enqueueLocalDiskIo(async () => {
-        const provider = resolveLocalStorageProvider();
-        await Promise.all([
-          provider.writeDoc(rootPath, uuid, { contentRtf: encodedRtf }),
-          provider.writeScrivx(rootPath, nextXml, { createBackup: false }),
-        ]);
-      });
-    }
-
     get().persistSnapshot();
   },
 
   updateSheetSynopsis: (uuid, synopsis) => {
-    let localWritePayload: {
-      rootPath: string;
-      nextXml: string;
-    } | null = null;
-
     set((state) => {
       const upperUuid = uuid.toUpperCase();
       const existingDoc = state.documents[uuid] ?? {
@@ -2469,13 +2617,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       };
 
       const nextXml = touchBinderItemModifiedInScrivx(state.rawScrivxXml, uuid);
-
-      if (state.storageKind === 'local' && state.localProjectRoot) {
-        localWritePayload = {
-          rootPath: state.localProjectRoot,
-          nextXml,
-        };
-      }
 
       let nextSyncItems = markSyncItemDirty(state.syncItems, {
         key: `${upperUuid}:synopsis`,
@@ -2512,30 +2653,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       };
     });
 
-    if (localWritePayload) {
-      const { rootPath, nextXml } = localWritePayload as {
-        rootPath: string;
-        nextXml: string;
-      };
-      void enqueueLocalDiskIo(async () => {
-        const provider = resolveLocalStorageProvider();
-        await Promise.all([
-          provider.writeDoc(rootPath, uuid, { synopsisTxt: synopsis }),
-          provider.writeScrivx(rootPath, nextXml, { createBackup: false }),
-        ]);
-      });
-    }
-
     get().persistSnapshot();
   },
 
   updateSheetNotes: (uuid, notes) => {
-    let localWritePayload: {
-      rootPath: string;
-      nextXml: string;
-      encodedNotesRtf: string;
-    } | null = null;
-
     set((state) => {
       const upperUuid = uuid.toUpperCase();
       const existingDoc = state.documents[uuid] ?? {
@@ -2552,14 +2673,6 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
 
       const encodedNotesRtf = notes ? encodePlainTextToRtf(notes) : '';
       const nextXml = touchBinderItemModifiedInScrivx(state.rawScrivxXml, uuid);
-
-      if (state.storageKind === 'local' && state.localProjectRoot) {
-        localWritePayload = {
-          rootPath: state.localProjectRoot,
-          nextXml,
-          encodedNotesRtf,
-        };
-      }
 
       let nextSyncItems = markSyncItemDirty(state.syncItems, {
         key: `${upperUuid}:notes`,
@@ -2595,30 +2708,35 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       };
     });
 
-    if (localWritePayload) {
-      const { rootPath, nextXml, encodedNotesRtf } = localWritePayload as {
-        rootPath: string;
-        nextXml: string;
-        encodedNotesRtf: string;
-      };
-      void enqueueLocalDiskIo(async () => {
-        const provider = resolveLocalStorageProvider();
-        await Promise.all([
-          provider.writeDoc(rootPath, uuid, { notesRtf: encodedNotesRtf }),
-          provider.writeScrivx(rootPath, nextXml, { createBackup: false }),
-        ]);
-      });
-    }
-
     get().persistSnapshot();
   },
 
   updateSettings: (partial) => {
-    set((state) => {
-      const next = { ...state.settings, ...partial };
-      void saveSettingsToDb(next);
-      return { settings: next };
-    });
+    const prev = get().settings;
+    const next = normalizeEditorSettings(partial, prev);
+    void saveSettingsToDb(next);
+    set({ settings: next });
+
+    const autoSaveChanged =
+      prev.autoSaveEnabled !== next.autoSaveEnabled ||
+      prev.autoSaveIntervalSec !== next.autoSaveIntervalSec;
+
+    if (autoSaveChanged) {
+      if (!next.autoSaveEnabled) {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+      } else {
+        const state = get();
+        const hasDirty =
+          countDirtyItems(state.syncItems) > 0 ||
+          pendingLocalDeletedUuids.size > 0;
+        if (hasDirty) {
+          get().persistSnapshot({ scheduleSync: true, resetTimer: true });
+        }
+      }
+    }
   },
 
   cycleCounterMode: () => {

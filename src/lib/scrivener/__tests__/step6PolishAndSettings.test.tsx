@@ -52,6 +52,11 @@ describe('Step 6: Unified Settings Modal, Android Back UX, Emergency Flush & Tau
         'select[aria-label="프리셋 선택"]'
       ) as HTMLSelectElement | null;
       expect(presetSelect).not.toBeNull();
+      const presetOptionLabels = Array.from(
+        presetSelect!.querySelectorAll('option')
+      ).map((opt) => opt.textContent?.trim());
+      expect(presetOptionLabels).toEqual(['라이트 테마', '다크 테마']);
+      expect(presetOptionLabels.join(' ')).not.toMatch(/ulysses|율리시스/i);
       expect(container.textContent).toContain('새 프리셋으로 저장');
       expect(container.textContent).toContain('현재 프리셋 삭제');
       expect(container.textContent).toContain(

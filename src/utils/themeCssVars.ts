@@ -70,7 +70,7 @@ export function applyThemeCssVariables(
   const root = document.documentElement;
   const bgHex = normalizeHexColor(config.backgroundColor, '#FBFBF9');
   const textHex = normalizeHexColor(config.textColor, '#1D1E20');
-  const accentHex = normalizeHexColor(config.accentColor, '#007AFF');
+  const accentHex = normalizeHexColor(config.accentColor, '#6DBBCA');
   const fontFamilyCss = resolveFontFamilyCss(config.fontId, customFonts);
 
   const dark = isDarkHexColor(bgHex);

@@ -6,7 +6,10 @@ import {
   DriveScrivFolderSummary,
   SyncItemRecord,
 } from '../../types/scrivener';
-import { RawScrivenerDocFiles } from '../../data/mockScrivenerProject';
+import {
+  EMPTY_SCRIVX_XML,
+  RawScrivenerDocFiles,
+} from '../../data/mockScrivenerProject';
 import {
   decodeRtfToPlainText,
   encodePlainTextToRtf,
@@ -26,6 +29,7 @@ export interface DriveFileMetadata {
   mimeType: string;
   modifiedTime: string;
   createdTime?: string;
+  parents?: string[];
 }
 
 interface DriveListResponse {
@@ -60,8 +64,8 @@ export function formatBackupTimestamp(date: Date = new Date()): string {
 
 /**
  * Google Drive API v3 REST Client supporting `.scriv` folder discovery,
- * Scrivener ID mapping, media download/upload, Sync Guard metadata checks,
- * and `.scrivx` rolling backups.
+ * interactive Drive folder browsing/selection, Scrivener ID mapping,
+ * media download/upload, Sync Guard metadata checks, and `.scrivx` rolling backups.
  */
 export class GoogleDriveApiClient {
   private readonly getAccessToken: () => Promise<string>;
@@ -99,31 +103,145 @@ export class GoogleDriveApiClient {
   }
 
   /**
-   * Lists all `.scriv` project folders (`mimeType = 'application/vnd.google-apps.folder'`)
-   * in the user's Google Drive (direction/5.md Section 1.2).
+   * Lists all Scrivener project folders in the user's Google Drive:
+   * 1) Folders whose name ends with `.scriv`
+   * 2) Parent folders of `.scrivx` files (even if the folder was uploaded without `.scriv` suffix),
+   *    automatically excluding `_backup_scrivx` backup folders.
    */
   async listScrivProjects(): Promise<DriveScrivFolderSummary[]> {
-    const q = `mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false and name contains '.scriv'`;
-    const params = new URLSearchParams({
-      q,
-      fields: 'files(id,name,mimeType,modifiedTime),nextPageToken',
+    const folderQ = `mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false and name contains '.scriv'`;
+    const folderParams = new URLSearchParams({
+      q: folderQ,
+      fields: 'files(id,name,mimeType,modifiedTime,parents),nextPageToken',
       orderBy: 'modifiedTime desc',
       pageSize: '100',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
     });
 
-    const res = await this.authorizedFetch(
-      `${DRIVE_API_BASE}/files?${params.toString()}`
-    );
-    const data = (await res.json()) as DriveListResponse;
-    const files = data.files ?? [];
+    const scrivxQ = `mimeType != '${DRIVE_FOLDER_MIME}' and trashed = false and name contains '.scrivx'`;
+    const scrivxParams = new URLSearchParams({
+      q: scrivxQ,
+      fields: 'files(id,name,mimeType,modifiedTime,parents),nextPageToken',
+      pageSize: '100',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
 
-    return files
-      .filter((f) => f.name.toLowerCase().endsWith('.scriv'))
-      .map((f) => ({
-        id: f.id,
-        name: f.name,
-        modifiedTime: f.modifiedTime,
-      }));
+    const [folderRes, scrivxRes] = await Promise.all([
+      this.authorizedFetch(`${DRIVE_API_BASE}/files?${folderParams.toString()}`),
+      this.authorizedFetch(`${DRIVE_API_BASE}/files?${scrivxParams.toString()}`).catch(
+        () => null
+      ),
+    ]);
+
+    const folderData = (await folderRes.json()) as DriveListResponse;
+    const byId = new Map<string, DriveScrivFolderSummary>();
+
+    for (const f of folderData.files ?? []) {
+      if (
+        f.name.toLowerCase().endsWith('.scriv') &&
+        f.name !== SCRIVX_BACKUP_FOLDER_NAME
+      ) {
+        byId.set(f.id, {
+          id: f.id,
+          name: f.name,
+          modifiedTime: f.modifiedTime,
+        });
+      }
+    }
+
+    if (scrivxRes) {
+      const scrivxData = (await scrivxRes.json()) as DriveListResponse;
+      const missingParentIds = new Set<string>();
+
+      for (const sx of scrivxData.files ?? []) {
+        const lower = sx.name.toLowerCase();
+        if (!lower.endsWith('.scrivx')) continue;
+        if (/_backup_\d{8}_\d{6}/i.test(sx.name)) continue;
+
+        const parentId = sx.parents?.[0];
+        if (parentId && parentId !== 'root' && !byId.has(parentId)) {
+          missingParentIds.add(parentId);
+        }
+      }
+
+      if (missingParentIds.size > 0) {
+        await Promise.all(
+          Array.from(missingParentIds).map(async (parentId) => {
+            try {
+              const parentMeta = await this.getFileMetadata(parentId);
+              if (
+                parentMeta.mimeType === DRIVE_FOLDER_MIME &&
+                parentMeta.name !== SCRIVX_BACKUP_FOLDER_NAME
+              ) {
+                byId.set(parentMeta.id, {
+                  id: parentMeta.id,
+                  name: parentMeta.name,
+                  modifiedTime: parentMeta.modifiedTime,
+                });
+              }
+            } catch {
+              // ignore inaccessible parent folders
+            }
+          })
+        );
+      }
+    }
+
+    return Array.from(byId.values()).sort(
+      (a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime)
+    );
+  }
+
+  /**
+   * Lists subfolders (`mimeType = 'application/vnd.google-apps.folder'`) inside `parentFolderId`
+   * (or `sharedWithMe = true` folders) for the interactive Google Drive Folder Picker UI.
+   */
+  async listDriveFolders(
+    parentFolderId = 'root',
+    options?: { sharedWithMe?: boolean }
+  ): Promise<DriveFileMetadata[]> {
+    const folders: DriveFileMetadata[] = [];
+    let pageToken: string | undefined;
+
+    do {
+      const q = options?.sharedWithMe
+        ? `mimeType = '${DRIVE_FOLDER_MIME}' and sharedWithMe = true and trashed = false`
+        : `'${escapeDriveQueryValue(parentFolderId)}' in parents and mimeType = '${DRIVE_FOLDER_MIME}' and trashed = false`;
+
+      const params = new URLSearchParams({
+        q,
+        fields:
+          'files(id,name,mimeType,modifiedTime,createdTime,parents),nextPageToken',
+        orderBy: 'name',
+        pageSize: '200',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+      });
+      if (pageToken) {
+        params.set('pageToken', pageToken);
+      }
+
+      const res = await this.authorizedFetch(
+        `${DRIVE_API_BASE}/files?${params.toString()}`
+      );
+      const data = (await res.json()) as DriveListResponse;
+      if (data.files) {
+        folders.push(
+          ...data.files.filter((f) => f.name !== SCRIVX_BACKUP_FOLDER_NAME)
+        );
+      }
+      pageToken = data.nextPageToken;
+    } while (pageToken);
+
+    // Put `.scriv` project folders at the top, then alphabetical
+    return folders.sort((a, b) => {
+      const aScriv = a.name.toLowerCase().endsWith('.scriv') ? 0 : 1;
+      const bScriv = b.name.toLowerCase().endsWith('.scriv') ? 0 : 1;
+      if (aScriv !== bScriv) return aScriv - bScriv;
+      return a.name.localeCompare(b.name, 'ko-KR');
+    });
   }
 
   /**
@@ -142,8 +260,11 @@ export class GoogleDriveApiClient {
       const q = extraQuery ? `${baseQ} and (${extraQuery})` : baseQ;
       const params = new URLSearchParams({
         q,
-        fields: 'files(id,name,mimeType,modifiedTime,createdTime),nextPageToken',
+        fields:
+          'files(id,name,mimeType,modifiedTime,createdTime,parents),nextPageToken',
         pageSize: '200',
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
       });
       if (pageToken) {
         params.set('pageToken', pageToken);
@@ -168,7 +289,8 @@ export class GoogleDriveApiClient {
    */
   async getFileMetadata(fileId: string): Promise<DriveFileMetadata> {
     const params = new URLSearchParams({
-      fields: 'id,name,mimeType,modifiedTime,createdTime',
+      fields: 'id,name,mimeType,modifiedTime,createdTime,parents',
+      supportsAllDrives: 'true',
     });
     const res = await this.authorizedFetch(
       `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?${params.toString()}`
@@ -181,7 +303,7 @@ export class GoogleDriveApiClient {
    */
   async downloadFileText(fileId: string): Promise<string> {
     const res = await this.authorizedFetch(
-      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media`
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`
     );
     return await res.text();
   }
@@ -194,7 +316,7 @@ export class GoogleDriveApiClient {
     parentId: string
   ): Promise<DriveFileMetadata> {
     const res = await this.authorizedFetch(
-      `${DRIVE_API_BASE}/files?fields=id,name,mimeType,modifiedTime`,
+      `${DRIVE_API_BASE}/files?fields=id,name,mimeType,modifiedTime,parents&supportsAllDrives=true`,
       {
         method: 'POST',
         headers: {
@@ -236,7 +358,7 @@ export class GoogleDriveApiClient {
       `--${boundary}--`;
 
     const res = await this.authorizedFetch(
-      `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime`,
+      `${DRIVE_UPLOAD_BASE}/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,parents&supportsAllDrives=true`,
       {
         method: 'POST',
         headers: {
@@ -257,7 +379,7 @@ export class GoogleDriveApiClient {
     mimeType = 'text/plain'
   ): Promise<DriveFileMetadata> {
     const res = await this.authorizedFetch(
-      `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,mimeType,modifiedTime`,
+      `${DRIVE_UPLOAD_BASE}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,mimeType,modifiedTime&supportsAllDrives=true`,
       {
         method: 'PATCH',
         headers: {
@@ -278,7 +400,7 @@ export class GoogleDriveApiClient {
     parentId: string
   ): Promise<DriveFileMetadata> {
     const res = await this.authorizedFetch(
-      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}/copy?fields=id,name,mimeType,modifiedTime,createdTime`,
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}/copy?fields=id,name,mimeType,modifiedTime,createdTime&supportsAllDrives=true`,
       {
         method: 'POST',
         headers: {
@@ -298,7 +420,7 @@ export class GoogleDriveApiClient {
    */
   async deleteFile(fileId: string): Promise<void> {
     await this.authorizedFetch(
-      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}`,
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
       {
         method: 'DELETE',
       }
@@ -307,25 +429,75 @@ export class GoogleDriveApiClient {
 }
 
 /**
- * Builds the complete Scrivener 3 Google Drive ID mapping table for a selected `.scriv` folder:
- * - `.scrivx` file ID & `modifiedTime`
- * - `Files/` and `Files/Data/` folder IDs
- * - `Files/Data/[UUID]/` subfolder IDs and inner `content.rtf`, `synopsis.txt`, `notes.rtf` file IDs & `modifiedTime`s
+ * Builds the complete Scrivener 3 Google Drive ID mapping table for a selected folder:
+ * - Resolves into a single `.scriv` child subfolder if a parent container folder was selected
+ * - Initializes a clean Scrivener 3 structure (`<Name>.scrivx` + `Files/Data/`) if an empty folder was selected
+ * - Maps `.scrivx`, `Files/`, `Files/Data/`, and `Files/Data/[UUID]/` file IDs & `modifiedTime`s
  */
 export async function buildDriveProjectMapping(
   client: GoogleDriveApiClient,
   projectFolder: { id: string; name: string }
 ): Promise<DriveProjectMapping> {
-  const rootChildren = await client.listChildren(projectFolder.id);
+  let effectiveFolder = { ...projectFolder };
+  let rootChildren = await client.listChildren(effectiveFolder.id);
 
-  const scrivxFile = rootChildren.find(
+  let scrivxFile = rootChildren.find(
     (f) =>
       f.mimeType !== DRIVE_FOLDER_MIME &&
       f.name.toLowerCase().endsWith('.scrivx')
   );
+
+  // Smart Subfolder Resolution: if user picked a parent folder containing a single .scriv subfolder
+  // (or a single child directory holding .scrivx), automatically step into it.
+  if (!scrivxFile) {
+    const subFolders = rootChildren.filter(
+      (f) =>
+        f.mimeType === DRIVE_FOLDER_MIME && f.name !== SCRIVX_BACKUP_FOLDER_NAME
+    );
+    const scrivSubFolders = subFolders.filter((f) =>
+      f.name.toLowerCase().endsWith('.scriv')
+    );
+    const candidate =
+      scrivSubFolders.length === 1
+        ? scrivSubFolders[0]
+        : subFolders.length === 1 && rootChildren.length === 1
+          ? subFolders[0]
+          : null;
+
+    if (candidate) {
+      const subChildren = await client
+        .listChildren(candidate.id)
+        .catch(() => [] as DriveFileMetadata[]);
+      const subScrivx = subChildren.find(
+        (f) =>
+          f.mimeType !== DRIVE_FOLDER_MIME &&
+          f.name.toLowerCase().endsWith('.scrivx')
+      );
+      if (subScrivx) {
+        effectiveFolder = { id: candidate.id, name: candidate.name };
+        rootChildren = subChildren;
+        scrivxFile = subScrivx;
+      }
+    }
+  }
+
+  // Empty Folder Initialization: if user selected a brand-new empty folder in Google Drive
+  // (excluding root), initialize `<FolderName>.scrivx` + `Files/Data` automatically!
+  if (!scrivxFile && rootChildren.length === 0 && effectiveFolder.id !== 'root') {
+    const baseTitle =
+      effectiveFolder.name.replace(/\.scriv$/i, '').trim() || 'NewProject';
+    const scrivxName = `${baseTitle}.scrivx`;
+    scrivxFile = await client.createMultipartFile({
+      name: scrivxName,
+      parentId: effectiveFolder.id,
+      mimeType: 'application/xml',
+      content: EMPTY_SCRIVX_XML,
+    });
+  }
+
   if (!scrivxFile) {
     throw new Error(
-      `선택한 '${projectFolder.name}' 폴더 내부에 .scrivx 설계도 파일이 없습니다.`
+      `선택한 '${effectiveFolder.name}' 폴더 내부에 .scrivx 설계도 파일이 없습니다. (.scriv 프로젝트 폴더이거나 비어 있는 새 폴더를 선택해 주세요.)`
     );
   }
 
@@ -334,7 +506,7 @@ export async function buildDriveProjectMapping(
       f.mimeType === DRIVE_FOLDER_MIME && f.name.toLowerCase() === 'files'
   );
   if (!filesFolder) {
-    filesFolder = await client.createFolder('Files', projectFolder.id);
+    filesFolder = await client.createFolder('Files', effectiveFolder.id);
   }
 
   const backupFolder = rootChildren.find(
@@ -384,9 +556,15 @@ export async function buildDriveProjectMapping(
     })
   );
 
+  const normalizedProjectName = effectiveFolder.name
+    .toLowerCase()
+    .endsWith('.scriv')
+    ? effectiveFolder.name
+    : scrivxFile.name.replace(/\.scrivx$/i, '.scriv');
+
   return {
-    projectFolderId: projectFolder.id,
-    projectName: projectFolder.name,
+    projectFolderId: effectiveFolder.id,
+    projectName: normalizedProjectName,
     scrivxFileId: scrivxFile.id,
     scrivxFileName: scrivxFile.name,
     scrivxModifiedTime: scrivxFile.modifiedTime,

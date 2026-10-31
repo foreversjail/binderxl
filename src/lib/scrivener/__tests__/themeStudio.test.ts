@@ -8,6 +8,7 @@ import {
 } from '../../fonts';
 import {
   BUILTIN_PRESETS,
+  ULYSSES_DARK_CONFIG,
   ULYSSES_LIGHT_CONFIG,
   useThemeStudioStore,
 } from '../../../store/useThemeStudioStore';
@@ -73,6 +74,15 @@ describe('Step 3: Theme & Typography Preset Studio and Font System', () => {
 
   it('supports built-in Light/Dark presets and custom preset create, load, overwrite, rename, delete, and localStorage persistence', () => {
     expect(BUILTIN_PRESETS).toHaveLength(2);
+    expect(ULYSSES_LIGHT_CONFIG.accentColor).toBe('#6DBBCA');
+    expect(ULYSSES_DARK_CONFIG.accentColor).toBe('#6E9CA6');
+    expect(BUILTIN_PRESETS[0].config.accentColor).toBe('#6DBBCA');
+    expect(BUILTIN_PRESETS[1].config.accentColor).toBe('#6E9CA6');
+    expect(BUILTIN_PRESETS[0].name).toBe('라이트 테마');
+    expect(BUILTIN_PRESETS[1].name).toBe('다크 테마');
+    for (const preset of BUILTIN_PRESETS) {
+      expect(preset.name).not.toMatch(/ulysses|율리시스/i);
+    }
 
     const store = useThemeStudioStore.getState();
     store.updateConfig({

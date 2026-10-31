@@ -14,7 +14,7 @@ import {
 export const ULYSSES_LIGHT_CONFIG: TypographyThemeConfig = {
   backgroundColor: '#FBFBF9',
   textColor: '#1D1E20',
-  accentColor: '#007AFF',
+  accentColor: '#6DBBCA',
   fontId: 'pretendard',
   fontSize: 17,
   lineHeight: 1.85,
@@ -26,7 +26,7 @@ export const ULYSSES_LIGHT_CONFIG: TypographyThemeConfig = {
 export const ULYSSES_DARK_CONFIG: TypographyThemeConfig = {
   backgroundColor: '#1B1C1F',
   textColor: '#E2E4E9',
-  accentColor: '#3898FF',
+  accentColor: '#6E9CA6',
   fontId: 'pretendard',
   fontSize: 17,
   lineHeight: 1.85,
@@ -38,13 +38,13 @@ export const ULYSSES_DARK_CONFIG: TypographyThemeConfig = {
 export const BUILTIN_PRESETS: ThemeTypographyPreset[] = [
   {
     id: 'builtin-ulysses-light',
-    name: '라이트 테마 (Ulysses Light)',
+    name: '라이트 테마',
     isBuiltIn: true,
     config: ULYSSES_LIGHT_CONFIG,
   },
   {
     id: 'builtin-ulysses-dark',
-    name: '다크 테마 (Ulysses Dark)',
+    name: '다크 테마',
     isBuiltIn: true,
     config: ULYSSES_DARK_CONFIG,
   },
@@ -253,6 +253,30 @@ export const useThemeStudioStore = create<ThemeStudioState>()(
     }),
     {
       name: 'scrivapp-theme-studio-v1',
+      version: 2,
+      migrate: (persistedState: unknown, version: number) => {
+        const state = (persistedState ?? {}) as Partial<ThemeStudioState>;
+        if (version < 2 && state.activeConfig) {
+          if (
+            state.activePresetId === 'builtin-ulysses-light' &&
+            state.activeConfig.accentColor?.toUpperCase() === '#007AFF'
+          ) {
+            state.activeConfig = {
+              ...state.activeConfig,
+              accentColor: '#6DBBCA',
+            };
+          } else if (
+            state.activePresetId === 'builtin-ulysses-dark' &&
+            state.activeConfig.accentColor?.toUpperCase() === '#3898FF'
+          ) {
+            state.activeConfig = {
+              ...state.activeConfig,
+              accentColor: '#6E9CA6',
+            };
+          }
+        }
+        return state as ThemeStudioState;
+      },
       storage: createJSONStorage(() =>
         typeof window !== 'undefined' && window.localStorage
           ? window.localStorage

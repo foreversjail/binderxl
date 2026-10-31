@@ -5,13 +5,14 @@ import {
   GitFork,
   UploadCloud,
 } from 'lucide-react';
+import { getIntlLocaleTag, useI18n } from '../lib/i18n';
 import { useScrivStore } from '../store/useScrivStore';
-import { ConflictResolutionStrategy } from '../types/scrivener';
+import { AppLocale, ConflictResolutionStrategy } from '../types/scrivener';
 
-function formatReadableTime(iso: string): string {
+function formatReadableTime(iso: string, locale: AppLocale): string {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return iso;
-  return new Date(ms).toLocaleString('ko-KR', {
+  return new Date(ms).toLocaleString(getIntlLocaleTag(locale), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -27,6 +28,7 @@ function formatReadableTime(iso: string): string {
  * the cached `serverModifiedTime`, presenting 3 resolution choices.
  */
 export const ConflictResolutionModal: React.FC = () => {
+  const { locale, t } = useI18n();
   const activeConflict = useScrivStore((s) => s.activeConflict);
   const resolveSyncConflict = useScrivStore((s) => s.resolveSyncConflict);
   const [resolving, setResolving] =
@@ -63,10 +65,10 @@ export const ConflictResolutionModal: React.FC = () => {
                 id="conflict-modal-title"
                 className="text-base font-semibold text-[var(--text-primary)]"
               >
-                동기화 충돌 감지 (Sync Guard)
+                {t.conflict.title}
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                원고 유실 방지를 위해 자동 업로드를 일시 중지했습니다.
+                {t.conflict.subtitle}
               </p>
             </div>
           </div>
@@ -76,7 +78,7 @@ export const ConflictResolutionModal: React.FC = () => {
         <div className="space-y-4 overflow-y-auto px-6 py-5">
           <div className="rounded-xl border border-[var(--divider)] bg-[var(--surface-library)] p-3.5 text-xs">
             <p className="font-semibold text-[var(--text-primary)]">
-              대상 항목: {activeConflict.itemTitle}
+              {t.conflict.targetItem(activeConflict.itemTitle)}
             </p>
             <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-muted)]">
               {activeConflict.fileName}
@@ -85,34 +87,42 @@ export const ConflictResolutionModal: React.FC = () => {
             <div className="mt-3 space-y-1.5 border-t border-[var(--divider)] pt-2.5 text-[11px]">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[var(--text-muted)]">
-                  불러올 때 서버 시간
+                  {t.conflict.baseServerTime}
                 </span>
                 <span className="font-mono text-[var(--text-secondary)]">
-                  {formatReadableTime(activeConflict.expectedServerModifiedTime)}
+                  {formatReadableTime(
+                    activeConflict.expectedServerModifiedTime,
+                    locale
+                  )}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-amber-600 dark:text-amber-400">
-                  클라우드 최신 수정 (PC)
+                  {t.conflict.latestCloudTime}
                 </span>
                 <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">
-                  {formatReadableTime(activeConflict.remoteServerModifiedTime)}
+                  {formatReadableTime(
+                    activeConflict.remoteServerModifiedTime,
+                    locale
+                  )}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[var(--text-muted)]">
-                  내 로컬 수정 시간
+                  {t.conflict.myLocalTime}
                 </span>
                 <span className="font-mono text-[var(--text-secondary)]">
-                  {formatReadableTime(activeConflict.localModifiedTime)}
+                  {formatReadableTime(
+                    activeConflict.localModifiedTime,
+                    locale
+                  )}
                 </span>
               </div>
             </div>
           </div>
 
           <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-            앱에서 문서를 불러온 이후 Google Drive의 파일이 다른 기기(예: Windows
-            PC용 Scrivener)에서 수정되었습니다. 처리 방식을 선택해 주세요.
+            {t.conflict.explanation}
           </p>
 
           {/* 3 Resolution Choices */}
@@ -127,12 +137,10 @@ export const ConflictResolutionModal: React.FC = () => {
               <GitFork className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
               <span className="min-w-0 flex-1">
                 <span className="block text-xs font-semibold text-[var(--accent)]">
-                  안전하게 새 파일로 분리 저장 (권장)
+                  {t.conflict.splitSaveTitle}
                 </span>
                 <span className="mt-1 block text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                  바인더의 동일 위치에 &ldquo;원래제목 (모바일 사본_날짜)&rdquo; 새
-                  문서(새 UUID)를 생성하여 PC 원고와 모바일 원고를 둘 다 100%
-                  보존합니다.
+                  {t.conflict.splitSaveDesc}
                 </span>
               </span>
             </button>
@@ -147,10 +155,10 @@ export const ConflictResolutionModal: React.FC = () => {
               <UploadCloud className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
               <span className="min-w-0 flex-1">
                 <span className="block text-xs font-semibold text-[var(--text-primary)]">
-                  내 모바일 버전으로 덮어쓰기
+                  {t.conflict.overwriteMobileTitle}
                 </span>
                 <span className="mt-0.5 block text-[11px] text-[var(--text-muted)]">
-                  클라우드 버전을 무시하고 현재 작성한 내용으로 강제 업로드합니다.
+                  {t.conflict.overwriteMobileDesc}
                 </span>
               </span>
             </button>
@@ -165,10 +173,10 @@ export const ConflictResolutionModal: React.FC = () => {
               <CloudDownload className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
               <span className="min-w-0 flex-1">
                 <span className="block text-xs font-semibold text-[var(--text-primary)]">
-                  클라우드 버전 불러오기
+                  {t.conflict.loadCloudTitle}
                 </span>
                 <span className="mt-0.5 block text-[11px] text-[var(--text-muted)]">
-                  현재 수정을 취소하고 PC에서 수정된 최신 내용을 불러옵니다.
+                  {t.conflict.loadCloudDesc}
                 </span>
               </span>
             </button>

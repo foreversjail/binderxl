@@ -1,4 +1,5 @@
 import {
+  AppLocale,
   BinderItem,
   BinderItemType,
   CounterMode,
@@ -314,8 +315,21 @@ export function getTextStats(content: string) {
   return { chars, charsNoSpace, words };
 }
 
-export function formatCounter(content: string, mode: CounterMode): string {
+export function formatCounter(
+  content: string,
+  mode: CounterMode,
+  locale: AppLocale = 'ko'
+): string {
   const stats = getTextStats(content);
+  if (locale === 'en') {
+    if (mode === 'charsNoSpace') {
+      return `${stats.charsNoSpace.toLocaleString('en-US')} chars (no spaces)`;
+    }
+    if (mode === 'words') {
+      return `${stats.words.toLocaleString('en-US')} ${stats.words === 1 ? 'word' : 'words'}`;
+    }
+    return `${stats.chars.toLocaleString('en-US')} chars (with spaces)`;
+  }
   if (mode === 'charsNoSpace') {
     return `${stats.charsNoSpace.toLocaleString('ko-KR')}자 (공백 미포함)`;
   }

@@ -92,6 +92,7 @@ export const PlainTextProseEditor = forwardRef<
   ) => {
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const placeholderCompartmentRef = useRef(new Compartment());
     const smartPunctCompartmentRef = useRef(new Compartment());
     const paraFocusCompartmentRef = useRef(new Compartment());
 
@@ -160,7 +161,7 @@ export const PlainTextProseEditor = forwardRef<
             autocapitalize: 'off',
             autocorrect: 'off',
           }),
-          cmPlaceholder(placeholder),
+          placeholderCompartmentRef.current.of(cmPlaceholder(placeholder)),
           minimalBaseTheme,
           smartPunctCompartmentRef.current.of(
             createSmartPunctuationExtension(smartPunctuation)
@@ -194,6 +195,16 @@ export const PlainTextProseEditor = forwardRef<
     }, []);
 
     // Dynamically reconfigure Smart Punctuation on toggle
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: placeholderCompartmentRef.current.reconfigure(
+          cmPlaceholder(placeholder)
+        ),
+      });
+    }, [placeholder]);
+
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;

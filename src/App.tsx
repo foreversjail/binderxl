@@ -7,6 +7,7 @@ import { useSwipeNavigation } from './hooks/useSwipeNavigation';
 import { useAndroidBackNavigation } from './hooks/useAndroidBackNavigation';
 import { useLifecycleEmergencyFlush } from './hooks/useLifecycleEmergencyFlush';
 import { useOAuthDeepLinkListener } from './hooks/useOAuthDeepLinkListener';
+import { useI18n } from './lib/i18n';
 import { LibraryPane } from './components/LibraryPane';
 import { SheetListPane } from './components/SheetListPane';
 import { EditorPane } from './components/EditorPane';
@@ -20,6 +21,9 @@ function useIsMobileViewport(breakpoint = 768): boolean {
   );
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
     const mq = window.matchMedia(`(max-width: ${breakpoint - 1}px)`);
     const update = () => setIsMobile(mq.matches);
     update();
@@ -46,6 +50,14 @@ export const App: React.FC = () => {
 
   const viewport = useVisualViewport();
   const isMobile = useIsMobileViewport(768);
+  const { locale } = useI18n();
+
+  // Keep <html lang="..."> synchronized with the resolved UI locale ('ko' | 'en')
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
 
   // Step 6 Section 2: Android Back Button / Gesture (`[에디터(3단) -> 문서 목록(2단) -> 바인더(1단)]`)
   useAndroidBackNavigation({ enabled: isMobile });

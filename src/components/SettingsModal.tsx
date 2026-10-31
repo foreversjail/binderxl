@@ -4,11 +4,13 @@ import {
   BookmarkPlus,
   Check,
   ChevronDown,
+  Clock,
   DatabaseZap,
   Eye,
   FileCode2,
   FolderOpen,
   FolderSearch,
+  Globe,
   Hash,
   LogOut,
   Palette,
@@ -22,16 +24,24 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { BUILTIN_FONTS } from '../lib/fonts';
+import { useI18n } from '../lib/i18n';
+import { getScrivenerPaths } from '../lib/scrivener';
 import { useScrivStore } from '../store/useScrivStore';
-import { GoogleDriveLogoIcon } from './LibraryPane';
 import {
   BUILTIN_PRESETS,
   useThemeStudioStore,
 } from '../store/useThemeStudioStore';
-import { CounterMode } from '../types/scrivener';
-import { BUILTIN_FONTS } from '../lib/fonts';
-import { getScrivenerPaths } from '../lib/scrivener';
+import {
+  CounterMode,
+  DEFAULT_AUTO_SAVE_INTERVAL_SEC,
+  LanguagePreference,
+  MAX_AUTO_SAVE_INTERVAL_SEC,
+  MIN_AUTO_SAVE_INTERVAL_SEC,
+  normalizeAutoSaveIntervalSec,
+} from '../types/scrivener';
 import { isValidHexColor, normalizeHexColor } from '../utils/themeCssVars';
+import { GoogleDriveLogoIcon } from './LibraryPane';
 
 interface HexColorFieldProps {
   label: string;
@@ -44,6 +54,7 @@ const HexColorField: React.FC<HexColorFieldProps> = ({
   value,
   onChange,
 }) => {
+  const { t } = useI18n();
   const [draft, setDraft] = useState(value);
 
   useEffect(() => {
@@ -72,7 +83,7 @@ const HexColorField: React.FC<HexColorFieldProps> = ({
             type="color"
             value={normalizeHexColor(value, '#000000')}
             onChange={(e) => onChange(e.target.value.toUpperCase())}
-            aria-label={`${label} 컬러 피커`}
+            aria-label={t.settings.colorPickerAria(label)}
             className="absolute inset-0 cursor-pointer opacity-0"
           />
         </label>
@@ -82,7 +93,7 @@ const HexColorField: React.FC<HexColorFieldProps> = ({
           maxLength={7}
           onChange={(e) => handleTextChange(e.target.value)}
           onBlur={() => setDraft(normalizeHexColor(draft, value))}
-          aria-label={`${label} HEX 입력`}
+          aria-label={t.settings.hexInputAria(label)}
           className="select-text min-h-[44px] w-24 rounded-xl bg-black/[0.04] px-3 font-mono text-xs uppercase text-[var(--text-primary)] outline-none ring-1 ring-transparent focus:ring-[var(--accent)] dark:bg-white/[0.06]"
         />
       </div>
@@ -179,36 +190,240 @@ const ToggleSwitchRow: React.FC<ToggleSwitchRowProps> = ({
   </button>
 );
 
-const COUNTER_RADIO_OPTIONS: {
-  id: CounterMode;
-  title: string;
-  desc: string;
-}[] = [
-  {
-    id: 'chars',
-    title: '글자수 공백 포함',
-    desc: '줄바꿈을 제외한 전체 문자 길이를 하단 카운터에 표시합니다.',
-  },
-  {
-    id: 'charsNoSpace',
-    title: '글자수 공백 미포함',
-    desc: '모든 공백(\\s)을 제외한 순수 원고 문자 수를 표시합니다.',
-  },
-  {
-    id: 'words',
-    title: '단어수',
-    desc: '공백 및 줄바꿈 기준으로 분리된 어절(단어) 개수를 표시합니다.',
-  },
-];
+const AUTO_SAVE_PRESET_SECONDS = [10, 30, 60, 100, 300] as const;
+
+interface LanguageSettingsSectionProps {
+  language: LanguagePreference;
+  onChangeLanguage: (language: LanguagePreference) => void;
+}
+
+const LanguageSettingsSection: React.FC<LanguageSettingsSectionProps> = ({
+  language,
+  onChangeLanguage,
+}) => {
+  const { locale, t } = useI18n();
+  const resolvedLabel = locale === 'ko' ? '한국어' : 'English';
+
+  const options: {
+    id: LanguagePreference;
+    title: string;
+    desc: string;
+  }[] = [
+    {
+      id: 'system',
+      title: t.settings.language.options.system,
+      desc: t.settings.language.options.systemDesc,
+    },
+    {
+      id: 'ko',
+      title: t.settings.language.options.ko,
+      desc: t.settings.language.options.koDesc,
+    },
+    {
+      id: 'en',
+      title: t.settings.language.options.en,
+      desc: t.settings.language.options.enDesc,
+    },
+  ];
+
+  return (
+    <section className="space-y-2.5" data-testid="language-settings-section">
+      <div className="flex items-center gap-1.5">
+        <Globe className="h-3.5 w-3.5 text-[var(--accent)]" />
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          {t.settings.language.sectionTitle}
+        </h3>
+      </div>
+
+      <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+        {t.settings.language.description(resolvedLabel)}
+      </p>
+
+      <div
+        role="radiogroup"
+        aria-label={t.settings.language.selectAria}
+        className="space-y-2"
+      >
+        {options.map((opt) => {
+          const selected = language === opt.id;
+          return (
+            <label
+              key={opt.id}
+              className={`flex min-h-[50px] cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-all ${
+                selected
+                  ? 'border-[var(--accent)] bg-[var(--selection-bg)]'
+                  : 'border-[var(--divider)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <input
+                  type="radio"
+                  name="app-language"
+                  value={opt.id}
+                  checked={selected}
+                  onChange={() => onChangeLanguage(opt.id)}
+                  style={{ accentColor: 'var(--accent)' }}
+                  className="h-4 w-4 cursor-pointer"
+                />
+                <span>
+                  <span className="block text-xs font-semibold text-[var(--text-primary)]">
+                    {opt.title}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-[var(--text-muted)]">
+                    {opt.desc}
+                  </span>
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </section>
+  );
+};
+
+interface AutoSaveSettingsSectionProps {
+  autoSaveEnabled: boolean;
+  autoSaveIntervalSec: number;
+  onUpdate: (partial: {
+    autoSaveEnabled?: boolean;
+    autoSaveIntervalSec?: number;
+  }) => void;
+}
+
+const AutoSaveSettingsSection: React.FC<AutoSaveSettingsSectionProps> = ({
+  autoSaveEnabled,
+  autoSaveIntervalSec,
+  onUpdate,
+}) => {
+  const { t } = useI18n();
+  const [draftSec, setDraftSec] = useState(String(autoSaveIntervalSec));
+
+  useEffect(() => {
+    setDraftSec(String(autoSaveIntervalSec));
+  }, [autoSaveIntervalSec]);
+
+  const commitDraftSeconds = (raw: string) => {
+    const normalized = normalizeAutoSaveIntervalSec(raw);
+    setDraftSec(String(normalized));
+    if (normalized !== autoSaveIntervalSec) {
+      onUpdate({ autoSaveIntervalSec: normalized });
+    }
+  };
+
+  return (
+    <section className="space-y-2.5">
+      <div className="flex items-center gap-1.5">
+        <Clock className="h-3.5 w-3.5 text-[var(--accent)]" />
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          {t.settings.autoSave.sectionTitle}
+        </h3>
+      </div>
+
+      <ToggleSwitchRow
+        icon={<Save className="h-4 w-4" />}
+        title={t.settings.autoSave.toggleTitle}
+        description={
+          autoSaveEnabled
+            ? t.settings.autoSave.enabledDesc(autoSaveIntervalSec)
+            : t.settings.autoSave.disabledDesc
+        }
+        checked={autoSaveEnabled}
+        onToggle={() => onUpdate({ autoSaveEnabled: !autoSaveEnabled })}
+      />
+
+      <div
+        className={`space-y-2.5 rounded-xl border border-[var(--divider)] bg-black/[0.02] p-3.5 transition-opacity dark:bg-white/[0.03] ${
+          autoSaveEnabled ? 'opacity-100' : 'opacity-50'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="block text-xs font-semibold text-[var(--text-primary)]">
+              {t.settings.autoSave.intervalTitle}
+            </span>
+            <span className="mt-0.5 block text-[11px] text-[var(--text-muted)]">
+              {t.settings.autoSave.intervalRangeHint(
+                DEFAULT_AUTO_SAVE_INTERVAL_SEC,
+                MIN_AUTO_SAVE_INTERVAL_SEC,
+                MAX_AUTO_SAVE_INTERVAL_SEC
+              )}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              inputMode="numeric"
+              min={MIN_AUTO_SAVE_INTERVAL_SEC}
+              max={MAX_AUTO_SAVE_INTERVAL_SEC}
+              step={1}
+              disabled={!autoSaveEnabled}
+              aria-label={t.settings.autoSave.intervalInputAria}
+              value={draftSec}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setDraftSec(raw);
+                const parsed = Number(raw);
+                if (
+                  raw.trim() !== '' &&
+                  Number.isFinite(parsed) &&
+                  parsed >= MIN_AUTO_SAVE_INTERVAL_SEC &&
+                  parsed <= MAX_AUTO_SAVE_INTERVAL_SEC
+                ) {
+                  onUpdate({ autoSaveIntervalSec: Math.round(parsed) });
+                }
+              }}
+              onBlur={(e) => commitDraftSeconds(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
+              }}
+              className="select-text min-h-[40px] w-24 rounded-xl bg-[var(--surface-editor)] px-3 text-right font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)] disabled:cursor-not-allowed"
+            />
+            <span className="text-xs font-medium text-[var(--text-secondary)]">
+              {t.settings.autoSave.intervalUnitSuffix}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {AUTO_SAVE_PRESET_SECONDS.map((sec) => {
+            const isSelected = autoSaveIntervalSec === sec;
+            return (
+              <button
+                key={sec}
+                type="button"
+                disabled={!autoSaveEnabled}
+                onClick={() => onUpdate({ autoSaveIntervalSec: sec })}
+                className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
+                  isSelected
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'bg-black/[0.04] text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12]'
+                }`}
+              >
+                {sec === DEFAULT_AUTO_SAVE_INTERVAL_SEC
+                  ? t.settings.autoSave.presetDefault(sec)
+                  : t.settings.autoSave.presetSec(sec)}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+};
 
 export type SettingsTabId = 'theme' | 'writing' | 'sync';
 
 /**
  * Step 6 Section 1: Unified Ulysses-Style Settings Modal
- * Organizes all Theme/Typography, Writing Focus/Counter, and Cloud Sync/Account features
+ * Organizes all Theme/Typography, Language/Writing Focus/Counter, and Cloud Sync/Account features
  * into 3 clean tabs: [테마 & 조판], [에디터 & 집필], [동기화 & 계정].
  */
 export const SettingsModal: React.FC = () => {
+  const { t } = useI18n();
   const isSettingsOpen = useScrivStore((s) => s.isSettingsOpen);
   const setSettingsOpen = useScrivStore((s) => s.setSettingsOpen);
   const setProjectExplorerOpen = useScrivStore((s) => s.setProjectExplorerOpen);
@@ -282,6 +497,28 @@ export const SettingsModal: React.FC = () => {
     activePresetId && customPresets.some((p) => p.id === activePresetId)
   );
 
+  const counterRadioOptions: {
+    id: CounterMode;
+    title: string;
+    desc: string;
+  }[] = [
+    {
+      id: 'chars',
+      title: t.settings.writing.counterRadios.charsTitle,
+      desc: t.settings.writing.counterRadios.charsDesc,
+    },
+    {
+      id: 'charsNoSpace',
+      title: t.settings.writing.counterRadios.charsNoSpaceTitle,
+      desc: t.settings.writing.counterRadios.charsNoSpaceDesc,
+    },
+    {
+      id: 'words',
+      title: t.settings.writing.counterRadios.wordsTitle,
+      desc: t.settings.writing.counterRadios.wordsDesc,
+    },
+  ];
+
   const paths = getScrivenerPaths(projectName, selectedSheetId ?? undefined);
   const activeRawRtf = selectedSheetId
     ? rawFiles[selectedSheetId]?.contentRtf ?? ''
@@ -300,10 +537,11 @@ export const SettingsModal: React.FC = () => {
   const handleSaveNewPreset = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const label =
-      newPresetName.trim() || `사용자 프리셋 ${customPresets.length + 1}`;
+      newPresetName.trim() ||
+      t.settings.theme.defaultCustomPresetName(customPresets.length + 1);
     const created = saveCurrentAsNewPreset(label);
     setNewPresetName('');
-    showTemporaryPresetFeedback(`'${created.name}' 프리셋으로 저장되었습니다.`);
+    showTemporaryPresetFeedback(t.settings.theme.presetSavedNotice(created.name));
   };
 
   const handleDeleteCurrentPreset = () => {
@@ -311,7 +549,9 @@ export const SettingsModal: React.FC = () => {
     const target = customPresets.find((p) => p.id === activePresetId);
     deleteCustomPreset(activePresetId);
     showTemporaryPresetFeedback(
-      `'${target?.name ?? '선택된 프리셋'}'이(가) 삭제되었습니다.`
+      t.settings.theme.presetDeletedNotice(
+        target?.name ?? t.settings.theme.selectedPresetFallback
+      )
     );
   };
 
@@ -324,11 +564,11 @@ export const SettingsModal: React.FC = () => {
 
     try {
       const meta = await addCustomFontFromFile(file);
-      setFontUploadMessage(`'${meta.name}' 폰트가 불러와져 영구 저장되었습니다.`);
+      setFontUploadMessage(t.settings.theme.fontLoadedNotice(meta.name));
       setTimeout(() => setFontUploadMessage(null), 3000);
     } catch (err) {
       setFontUploadMessage(
-        err instanceof Error ? err.message : '폰트 로드에 실패했습니다.'
+        err instanceof Error ? err.message : t.settings.theme.fontLoadFailed
       );
     }
   };
@@ -336,14 +576,10 @@ export const SettingsModal: React.FC = () => {
   const handleOneClickGoogleAccount = async () => {
     try {
       await startOneClickGoogleLogin();
-      showTemporarySyncNotice(
-        '시스템 기본 브라우저에서 Google 계정 승인을 진행해 주세요.'
-      );
+      showTemporarySyncNotice(t.settings.sync.browserAuthStartedNotice);
     } catch (err) {
       showTemporarySyncNotice(
-        err instanceof Error
-          ? err.message
-          : 'Google OAuth 로그인 창을 열지 못했습니다.'
+        err instanceof Error ? err.message : t.settings.sync.oauthOpenFailed
       );
     }
   };
@@ -356,9 +592,7 @@ export const SettingsModal: React.FC = () => {
       }
     } catch (err) {
       showTemporarySyncNotice(
-        err instanceof Error
-          ? err.message
-          : '로컬 .scriv 폴더를 열지 못했습니다.'
+        err instanceof Error ? err.message : t.library.openLocalFailed
       );
     }
   };
@@ -369,19 +603,13 @@ export const SettingsModal: React.FC = () => {
       await syncNow();
       const latest = useScrivStore.getState();
       if (latest.storageKind === 'local') {
-        showTemporarySyncNotice(
-          '내 기기 로컬 .scriv 폴더에 변경사항이 즉시 저장되었습니다.'
-        );
+        showTemporarySyncNotice(t.settings.sync.localSavedImmediateNotice);
       } else if (latest.activeConflict) {
-        showTemporarySyncNotice(
-          '동기화 충돌이 감지되어 보호 모달이 열렸습니다.'
-        );
+        showTemporarySyncNotice(t.settings.sync.conflictModalOpenedNotice);
       } else if (!latest.driveStatus.connected || !latest.driveStatus.isOnline) {
-        showTemporarySyncNotice(
-          '오프라인 상태이므로 변경사항을 로컬 IndexedDB에 즉시 강제 저장했습니다.'
-        );
+        showTemporarySyncNotice(t.settings.sync.offlineForcedSaveNotice);
       } else {
-        showTemporarySyncNotice('지금 즉시 동기화가 완료되었습니다.');
+        showTemporarySyncNotice(t.settings.sync.syncCompletedNotice);
       }
     } finally {
       setIsSyncingManual(false);
@@ -390,9 +618,7 @@ export const SettingsModal: React.FC = () => {
 
   const handleClearOfflineCache = async () => {
     await clearOfflineCache();
-    showTemporarySyncNotice(
-      '로컬 IndexedDB 오프라인 캐시 및 대기열이 초기화되었습니다.'
-    );
+    showTemporarySyncNotice(t.settings.sync.cacheClearedNotice);
   };
 
   return (
@@ -403,41 +629,66 @@ export const SettingsModal: React.FC = () => {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="환경설정"
+        aria-label={t.settings.dialogAria}
         className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[var(--divider)] px-6 py-4">
-          <div>
+        {/* Header with Quick Language Selector */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] px-6 py-4">
+          <div className="min-w-0">
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              환경설정
+              {t.settings.title}
             </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              테마 & 조판 · 에디터 & 집필 · 동기화 & 계정
+            <p className="truncate text-xs text-[var(--text-muted)]">
+              {t.settings.subtitle}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(false)}
-            aria-label="설정 닫기"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-black/5 dark:hover:bg-white/5"
-          >
-            <X className="h-4 w-4" />
-          </button>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div className="relative flex items-center">
+              <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--accent)]" />
+              <select
+                data-testid="header-language-select"
+                aria-label={t.settings.language.selectAria}
+                value={settings.language}
+                onChange={(e) =>
+                  updateSettings({
+                    language: e.target.value as LanguagePreference,
+                  })
+                }
+                className="min-h-[38px] cursor-pointer appearance-none rounded-xl border border-[var(--divider)] bg-black/[0.03] pl-7 pr-6 text-[11px] font-medium text-[var(--text-primary)] outline-none transition-colors hover:bg-black/[0.05] focus:border-[var(--accent)] dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+              >
+                <option value="system">
+                  {t.settings.language.options.systemShort}
+                </option>
+                <option value="ko">한국어</option>
+                <option value="en">English</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 h-3 w-3 text-[var(--text-muted)]" />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              aria-label={t.settings.closeAria}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* 3 Clean Ulysses-Style Tabs (Step 6 Section 1) */}
         <div
           role="tablist"
-          aria-label="환경설정 카테고리"
+          aria-label={t.settings.categoryTablistAria}
           className="grid shrink-0 grid-cols-3 gap-1.5 border-b border-[var(--divider)] px-4 py-2.5"
         >
           {(
             [
-              { id: 'theme', label: '테마 & 조판' },
-              { id: 'writing', label: '에디터 & 집필' },
-              { id: 'sync', label: '동기화 & 계정' },
+              { id: 'theme', label: t.settings.tabs.theme },
+              { id: 'writing', label: t.settings.tabs.writing },
+              { id: 'sync', label: t.settings.tabs.sync },
             ] as const
           ).map((tab) => {
             const selected = activeTab === tab.id;
@@ -474,7 +725,7 @@ export const SettingsModal: React.FC = () => {
                     htmlFor="preset-select-dropdown"
                     className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]"
                   >
-                    테마 프리셋
+                    {t.settings.theme.presetHeading}
                   </label>
                   {isCustomPresetSelected && activePresetId && (
                     <button
@@ -482,13 +733,13 @@ export const SettingsModal: React.FC = () => {
                       onClick={() => {
                         overwriteCustomPreset(activePresetId);
                         showTemporaryPresetFeedback(
-                          '현재 프리셋에 변경사항을 덮어썼습니다.'
+                          t.settings.theme.presetOverwrittenNotice
                         );
                       }}
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline"
                     >
                       <Save className="h-3 w-3" />
-                      <span>현재 프리셋 덮어쓰기</span>
+                      <span>{t.settings.theme.overwritePresetButton}</span>
                     </button>
                   )}
                 </div>
@@ -496,7 +747,7 @@ export const SettingsModal: React.FC = () => {
                 <div className="relative">
                   <select
                     id="preset-select-dropdown"
-                    aria-label="프리셋 선택"
+                    aria-label={t.settings.theme.presetSelectAria}
                     value={activePresetId ?? '__custom_unsaved__'}
                     onChange={(e) => {
                       if (e.target.value !== '__custom_unsaved__') {
@@ -507,26 +758,31 @@ export const SettingsModal: React.FC = () => {
                   >
                     {activePresetId === null && (
                       <option value="__custom_unsaved__" disabled>
-                        사용자 조정 중 (미저장 상태)
+                        {t.settings.theme.customUnsavedOption}
                       </option>
                     )}
-                    <optgroup label="기본 테마">
+                    <optgroup label={t.settings.theme.builtInGroupLabel}>
                       {BUILTIN_PRESETS.map((preset) => (
                         <option key={preset.id} value={preset.id}>
-                          {preset.id === 'light'
-                            ? '라이트 테마 (Ulysses Pure Light)'
-                            : preset.id === 'dark'
-                              ? '다크 테마 (Midnight Focus)'
+                          {preset.id === 'builtin-ulysses-light' ||
+                          preset.id === 'light'
+                            ? t.settings.theme.lightPresetName
+                            : preset.id === 'builtin-ulysses-dark' ||
+                                preset.id === 'dark'
+                              ? t.settings.theme.darkPresetName
                               : preset.name}
                         </option>
                       ))}
                     </optgroup>
                     {customPresets.length > 0 && (
-                      <optgroup label="사용자 저장 프리셋">
+                      <optgroup label={t.settings.theme.customGroupLabel}>
                         {customPresets.map((preset) => (
                           <option key={preset.id} value={preset.id}>
-                            {preset.name} ({preset.config.fontSize}px · 줄간격{' '}
-                            {preset.config.lineHeight})
+                            {t.settings.theme.customPresetMeta(
+                              preset.name,
+                              preset.config.fontSize,
+                              preset.config.lineHeight
+                            )}
                           </option>
                         ))}
                       </optgroup>
@@ -543,8 +799,8 @@ export const SettingsModal: React.FC = () => {
                     type="text"
                     value={newPresetName}
                     onChange={(e) => setNewPresetName(e.target.value)}
-                    placeholder="새 프리셋 이름 (예: 새벽 집필용 리디바탕)"
-                    aria-label="새 프리셋 이름"
+                    placeholder={t.settings.theme.newPresetPlaceholder}
+                    aria-label={t.settings.theme.newPresetAria}
                     className="select-text min-h-[44px] flex-1 rounded-xl bg-black/[0.04] px-3.5 text-xs text-[var(--text-primary)] outline-none ring-1 ring-transparent focus:ring-[var(--accent)] dark:bg-white/[0.06]"
                   />
                   <div className="flex gap-2">
@@ -553,7 +809,7 @@ export const SettingsModal: React.FC = () => {
                       className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 sm:flex-initial"
                     >
                       <BookmarkPlus className="h-3.5 w-3.5" />
-                      <span>새 프리셋으로 저장</span>
+                      <span>{t.settings.theme.saveAsNewPresetButton}</span>
                     </button>
                     <button
                       type="button"
@@ -562,7 +818,7 @@ export const SettingsModal: React.FC = () => {
                       className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-xs font-medium text-rose-600 transition-opacity hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-40 dark:text-rose-400 sm:flex-initial"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>현재 프리셋 삭제</span>
+                      <span>{t.settings.theme.deleteCurrentPresetButton}</span>
                     </button>
                   </div>
                 </form>
@@ -581,24 +837,24 @@ export const SettingsModal: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <Palette className="h-3.5 w-3.5 text-[var(--accent)]" />
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    색상 커스텀
+                    {t.settings.theme.customColorsHeading}
                   </h3>
                 </div>
                 <div className="space-y-2.5">
                   <HexColorField
-                    label="배경색"
+                    label={t.settings.theme.bgColorLabel}
                     value={activeConfig.backgroundColor}
                     onChange={(backgroundColor) =>
                       updateConfig({ backgroundColor })
                     }
                   />
                   <HexColorField
-                    label="글자색"
+                    label={t.settings.theme.textColorLabel}
                     value={activeConfig.textColor}
                     onChange={(textColor) => updateConfig({ textColor })}
                   />
                   <HexColorField
-                    label="강조색"
+                    label={t.settings.theme.accentColorLabel}
                     value={activeConfig.accentColor}
                     onChange={(accentColor) => updateConfig({ accentColor })}
                   />
@@ -610,12 +866,14 @@ export const SettingsModal: React.FC = () => {
               {/* 3) Font Selection: 7 Built-in Fonts + Custom Font (.ttf, .otf) Loader */}
               <section className="space-y-2.5">
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  폰트 선택 (내장 7종 + 커스텀 폰트)
+                  {t.settings.theme.fontHeading}
                 </label>
 
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   {BUILTIN_FONTS.map((font) => {
                     const selected = activeConfig.fontId === font.id;
+                    const displayFontName =
+                      t.settings.theme.builtInFontNames[font.id] ?? font.name;
                     return (
                       <button
                         key={font.id}
@@ -628,7 +886,7 @@ export const SettingsModal: React.FC = () => {
                             : 'bg-black/[0.04] text-[var(--text-primary)] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]'
                         }`}
                       >
-                        <span className="truncate">{font.name}</span>
+                        <span className="truncate">{displayFontName}</span>
                         {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
                       </button>
                     );
@@ -638,7 +896,7 @@ export const SettingsModal: React.FC = () => {
                 {customFonts.length > 0 && (
                   <div className="space-y-1.5 pt-1">
                     <p className="text-[11px] font-medium text-[var(--text-muted)]">
-                      불러온 커스텀 폰트
+                      {t.settings.theme.importedCustomFonts}
                     </p>
                     {customFonts.map((cFont) => {
                       const selected = activeConfig.fontId === cFont.id;
@@ -665,7 +923,9 @@ export const SettingsModal: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            aria-label={`${cFont.name} 커스텀 폰트 삭제`}
+                            aria-label={t.settings.theme.deleteCustomFontAria(
+                              cFont.name
+                            )}
                             onClick={() => void deleteCustomFont(cFont.id)}
                             className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-rose-500 hover:bg-rose-500/10"
                           >
@@ -690,7 +950,7 @@ export const SettingsModal: React.FC = () => {
                   className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--accent)]/50 bg-[var(--selection-bg)]/40 px-4 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--selection-bg)]"
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  <span>+ 커스텀 폰트(.ttf, .otf) 불러오기</span>
+                  <span>{t.settings.theme.importCustomFontButton}</span>
                 </button>
                 {fontUploadMessage && (
                   <p className="text-center text-[11px] text-[var(--accent)]">
@@ -704,11 +964,11 @@ export const SettingsModal: React.FC = () => {
               {/* 4) 5 Typography Sliders + Live Mini Preview */}
               <section className="space-y-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  조판 세부 조절
+                  {t.settings.theme.typographyHeading}
                 </h3>
 
                 <SliderField
-                  label="글자 크기"
+                  label={t.settings.theme.fontSizeLabel}
                   displayValue={`${activeConfig.fontSize}px`}
                   min={12}
                   max={32}
@@ -718,7 +978,7 @@ export const SettingsModal: React.FC = () => {
                 />
 
                 <SliderField
-                  label="줄간격"
+                  label={t.settings.theme.lineHeightLabel}
                   displayValue={activeConfig.lineHeight.toFixed(2)}
                   min={1.2}
                   max={2.5}
@@ -732,7 +992,7 @@ export const SettingsModal: React.FC = () => {
                 />
 
                 <SliderField
-                  label="문단 간격"
+                  label={t.settings.theme.paragraphSpacingLabel}
                   displayValue={`${activeConfig.paragraphSpacing}px`}
                   min={0}
                   max={40}
@@ -744,7 +1004,7 @@ export const SettingsModal: React.FC = () => {
                 />
 
                 <SliderField
-                  label="문단 첫 줄 들여쓰기"
+                  label={t.settings.theme.textIndentLabel}
                   displayValue={`${activeConfig.textIndent.toFixed(1)}em`}
                   min={0}
                   max={3}
@@ -754,7 +1014,7 @@ export const SettingsModal: React.FC = () => {
                 />
 
                 <SliderField
-                  label="좌우 여백"
+                  label={t.settings.theme.paddingXLabel}
                   displayValue={`${activeConfig.editorPaddingX}px`}
                   min={16}
                   max={120}
@@ -768,7 +1028,7 @@ export const SettingsModal: React.FC = () => {
                 {/* Live Mini Typography & Color Preview */}
                 <div className="space-y-1.5 pt-1">
                   <p className="text-[11px] font-medium text-[var(--text-muted)]">
-                    실시간 조판 미니 프리뷰
+                    {t.settings.theme.livePreviewLabel}
                   </p>
                   <div
                     data-testid="typography-mini-preview"
@@ -789,8 +1049,7 @@ export const SettingsModal: React.FC = () => {
                         textIndent: `${activeConfig.textIndent}em`,
                       }}
                     >
-                      글자의 크기와 줄간격, 문단 여백이 에디터에 실시간으로
-                      반영됩니다.
+                      {t.settings.theme.previewLine1}
                     </p>
                     <p
                       style={{
@@ -799,16 +1058,16 @@ export const SettingsModal: React.FC = () => {
                         textIndent: `${activeConfig.textIndent}em`,
                       }}
                     >
-                      편안한 조판과{' '}
+                      {t.settings.theme.previewLine2Prefix}
                       <span
                         style={{
                           color: activeConfig.accentColor,
                           fontWeight: 600,
                         }}
                       >
-                        선명한 강조색
+                        {t.settings.theme.previewLine2Highlight}
                       </span>
-                      으로 집필에 집중할 수 있습니다.
+                      {t.settings.theme.previewLine2Suffix}
                     </p>
                   </div>
                 </div>
@@ -821,15 +1080,30 @@ export const SettingsModal: React.FC = () => {
              ================================================================ */}
           {activeTab === 'writing' && (
             <div className="space-y-6">
+              {/* Language Settings (ko / en / system auto-detect) */}
+              <LanguageSettingsSection
+                language={settings.language}
+                onChangeLanguage={(language) => updateSettings({ language })}
+              />
+
+              <div className="h-px bg-[var(--divider)]" />
+
+              {/* Auto-Save / Auto-Sync Settings */}
+              <AutoSaveSettingsSection
+                autoSaveEnabled={settings.autoSaveEnabled}
+                autoSaveIntervalSec={settings.autoSaveIntervalSec}
+                onUpdate={updateSettings}
+              />
+
               {/* Smart Punctuation */}
               <section className="space-y-2.5">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  스마트 입력 보조
+                  {t.settings.writing.smartInputHeading}
                 </h3>
                 <ToggleSwitchRow
                   icon={<Quote className="h-4 w-4" />}
-                  title="스마트 구두점 자동 변환"
-                  description="... -> …, -- -> ―, 따옴표 자동 변환"
+                  title={t.settings.writing.smartPunctTitle}
+                  description={t.settings.writing.smartPunctDesc}
                   checked={smartPunctuation}
                   onToggle={toggleSmartPunctuation}
                 />
@@ -838,19 +1112,19 @@ export const SettingsModal: React.FC = () => {
               {/* Focus Modes */}
               <section className="space-y-2.5">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  몰입형 집필 모드
+                  {t.settings.writing.immersiveHeading}
                 </h3>
                 <ToggleSwitchRow
                   icon={<AlignVerticalJustifyCenter className="h-4 w-4" />}
-                  title="타자기 스크롤 모드"
-                  description="현재 타이핑 중인 줄을 뷰포트 수직 정중앙에 부드럽게 고정합니다."
+                  title={t.settings.writing.typewriterTitle}
+                  description={t.settings.writing.typewriterDesc}
                   checked={typewriterMode}
                   onToggle={toggleTypewriterMode}
                 />
                 <ToggleSwitchRow
                   icon={<Eye className="h-4 w-4" />}
-                  title="문단 포커스 모드"
-                  description="작성 중인 현재 문단만 100% 선명하게 강조하고 나머지 문단은 흐리게 표시합니다."
+                  title={t.settings.writing.paragraphFocusTitle}
+                  description={t.settings.writing.paragraphFocusDesc}
                   checked={paragraphFocus}
                   onToggle={toggleParagraphFocus}
                 />
@@ -861,16 +1135,16 @@ export const SettingsModal: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <Hash className="h-3.5 w-3.5 text-[var(--accent)]" />
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    하단 카운터 표시 방식
+                    {t.settings.writing.counterHeading}
                   </h3>
                 </div>
 
                 <div
                   role="radiogroup"
-                  aria-label="하단 카운터 표시 방식 선택"
+                  aria-label={t.settings.writing.counterRadiogroupAria}
                   className="space-y-2"
                 >
-                  {COUNTER_RADIO_OPTIONS.map((opt) => {
+                  {counterRadioOptions.map((opt) => {
                     const selected = settings.counterMode === opt.id;
                     return (
                       <label
@@ -925,15 +1199,18 @@ export const SettingsModal: React.FC = () => {
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
                         {driveStatus.connected
-                          ? driveStatus.email ?? 'Google 계정 연결됨'
-                          : '연결된 Google 계정 없음'}
+                          ? driveStatus.email ??
+                            t.settings.sync.googleConnectedFallback
+                          : t.settings.sync.noGoogleConnected}
                       </p>
                       <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                         {driveStatus.connected
-                          ? `Google Drive OAuth 2.0 (PKCE) 연결됨 · 대기 중인 변경 ${driveStatus.dirtyCount}건`
+                          ? t.settings.sync.oauthStatusConnected(
+                              driveStatus.dirtyCount
+                            )
                           : storageKind === 'local'
-                            ? '현재 내 기기 로컬 .scriv 직접 저장 모드로 작업 중'
-                            : 'Google 계정을 연결하여 클라우드 .scriv 프로젝트를 불러오세요'}
+                            ? t.settings.sync.oauthStatusLocalMode
+                            : t.settings.sync.oauthStatusDisconnected}
                       </p>
                     </div>
                   </div>
@@ -953,8 +1230,8 @@ export const SettingsModal: React.FC = () => {
                     <GoogleDriveLogoIcon className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       {isOAuthPending
-                        ? '브라우저 승인 대기 중...'
-                        : 'Google 계정으로 계속하기'}
+                        ? t.settings.sync.waitingBrowserAuth
+                        : t.settings.sync.continueWithGoogle}
                     </span>
                   </button>
 
@@ -963,14 +1240,12 @@ export const SettingsModal: React.FC = () => {
                       type="button"
                       onClick={() => {
                         disconnectGoogleDrive();
-                        showTemporarySyncNotice(
-                          'Google Drive 연결이 로그아웃되었습니다.'
-                        );
+                        showTemporarySyncNotice(t.settings.sync.loggedOutNotice);
                       }}
                       className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-500/10 px-3 text-xs font-medium text-rose-600 ring-1 ring-rose-500/20 transition-colors hover:bg-rose-500/15 dark:text-rose-400"
                     >
                       <LogOut className="h-3.5 w-3.5" />
-                      <span>로그아웃</span>
+                      <span>{t.common.logout}</span>
                     </button>
                   )}
                 </div>
@@ -984,7 +1259,7 @@ export const SettingsModal: React.FC = () => {
                   className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--selection-bg)] px-4 text-xs font-semibold text-[var(--accent)] transition-opacity hover:opacity-90"
                 >
                   <FolderSearch className="h-4 w-4" />
-                  <span>Scrivener 프로젝트 열기 · 저장소 전환</span>
+                  <span>{t.settings.sync.openExplorerSwitchButton}</span>
                 </button>
               </section>
 
@@ -996,12 +1271,12 @@ export const SettingsModal: React.FC = () => {
                   </span>
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[var(--text-primary)]">
-                      내 기기(로컬) .scriv 폴더 직접 연동
+                      {t.settings.sync.localSectionTitle}
                     </p>
                     <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
                       {storageKind === 'local' && localProjectRoot
-                        ? `열린 경로: ${localProjectRoot}`
-                        : '로그인 없이 기기 내부 저장소의 .scriv 폴더를 직접 열고 실시간 반영합니다.'}
+                        ? t.settings.sync.localOpenedPath(localProjectRoot)
+                        : t.settings.sync.localSectionDesc}
                     </p>
                   </div>
                 </div>
@@ -1011,14 +1286,20 @@ export const SettingsModal: React.FC = () => {
                   className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--surface-editor)] px-4 text-xs font-semibold text-[var(--accent)] ring-1 ring-[var(--divider)] transition-colors hover:bg-black/[0.03]"
                 >
                   <FolderOpen className="h-4 w-4" />
-                  <span>+ 기기에서 .scriv 폴더 열기</span>
+                  <span>{t.settings.sync.openLocalFolderButton}</span>
                 </button>
               </section>
 
               {/* 3) [지금 즉시 동기화] & [오프라인 캐시 초기화] Buttons */}
+              <AutoSaveSettingsSection
+                autoSaveEnabled={settings.autoSaveEnabled}
+                autoSaveIntervalSec={settings.autoSaveIntervalSec}
+                onUpdate={updateSettings}
+              />
+
               <section className="space-y-2.5">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  동기화 및 로컬 캐시 제어
+                  {t.settings.sync.syncCacheHeading}
                 </h3>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <button
@@ -1034,7 +1315,7 @@ export const SettingsModal: React.FC = () => {
                           : ''
                       }`}
                     />
-                    <span>지금 즉시 동기화</span>
+                    <span>{t.settings.sync.syncNowButton}</span>
                   </button>
 
                   <button
@@ -1043,7 +1324,7 @@ export const SettingsModal: React.FC = () => {
                     className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-[var(--divider)] bg-black/[0.03] px-4 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.06] dark:bg-white/[0.05]"
                   >
                     <DatabaseZap className="h-3.5 w-3.5 text-amber-500" />
-                    <span>오프라인 캐시 초기화</span>
+                    <span>{t.settings.sync.clearOfflineCacheButton}</span>
                   </button>
                 </div>
 
@@ -1063,7 +1344,7 @@ export const SettingsModal: React.FC = () => {
                   onClick={() => setShowDevTools((v) => !v)}
                   className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
-                  <span>네트워크 오프라인 전환 및 Scrivener 원문 검증 도구</span>
+                  <span>{t.settings.sync.devToolsToggle}</span>
                   <ChevronDown
                     className={`h-4 w-4 transition-transform ${
                       showDevTools ? 'rotate-180' : ''
@@ -1081,12 +1362,12 @@ export const SettingsModal: React.FC = () => {
                       {driveStatus.isOnline ? (
                         <>
                           <WifiOff className="h-3.5 w-3.5 text-amber-500" />
-                          <span>오프라인 상태 전환</span>
+                          <span>{t.settings.sync.switchOfflineButton}</span>
                         </>
                       ) : (
                         <>
                           <Wifi className="h-3.5 w-3.5 text-emerald-500" />
-                          <span>온라인 복구 (대기열 전송)</span>
+                          <span>{t.settings.sync.restoreOnlineButton}</span>
                         </>
                       )}
                     </button>
@@ -1099,8 +1380,8 @@ export const SettingsModal: React.FC = () => {
                       <FileCode2 className="h-3.5 w-3.5 text-[var(--accent)]" />
                       <span>
                         {showRawInspector
-                          ? 'Scrivener 3 원문(.scrivx / RTF) 닫기'
-                          : 'Scrivener 3 실시간 원문(.scrivx / RTF) 확인'}
+                          ? t.settings.sync.closeRawInspector
+                          : t.settings.sync.openRawInspector}
                       </span>
                     </button>
 
@@ -1133,7 +1414,8 @@ export const SettingsModal: React.FC = () => {
                         <pre className="select-text max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--surface-editor)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]">
                           {inspectorTab === 'scrivx'
                             ? rawScrivxXml
-                            : activeRawRtf || '(선택된 텍스트 시트가 없습니다)'}
+                            : activeRawRtf ||
+                              t.settings.sync.noSelectedTextSheet}
                         </pre>
                       </div>
                     )}
