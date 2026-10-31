@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Production capability for Windows and Android: One-click OAuth Deep Link / Shell, Native Folder Dialog, Internet, and Local .scriv File System access",
+  "description": "Production capability for Windows and Android: One-click OAuth Deep Link / System Opener, Native Folder Dialog, Internet, and Local .scriv File System access",
   "platforms": ["linux", "macOS", "windows", "android", "iOS"],
   "windows": ["main"],
   "permissions": [
@@ -10,6 +10,15 @@
     "dialog:default",
     "dialog:allow-open",
     "shell:allow-open",
+    "opener:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://accounts.google.com/**" },
+        { "url": "https://**" },
+        { "url": "http://**" }
+      ]
+    },
     "deep-link:default",
     "fs:default",
     "fs:allow-read",

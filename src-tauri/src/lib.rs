@@ -3,10 +3,19 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default)]
 struct OAuthLoopbackState {
     pending_callback_url: Arc<Mutex<Option<String>>>,
+}
+
+#[tauri::command]
+fn open_external_auth_url(app: AppHandle, url: String) -> Result<(), String> {
+    app.opener()
+        .open_url(&url, None::<&str>)
+        .or_else(|_| app.opener().open_url(&url, Some("inAppBrowser")))
+        .map_err(|e| format!("시스템 브라우저에서 Google 로그인 창을 열지 못했습니다: {e}"))
 }
 
 #[tauri::command]
@@ -73,6 +82,9 @@ fn start_oauth_loopback_listener(
                         .map(|idx| &path_and_query[idx..])
                         .unwrap_or("");
                     let deep_link_return = format!("scrivulysses://oauth/callback{query_part}");
+                    let android_intent_return = format!(
+                        "intent://oauth/callback{query_part}#Intent;scheme=scrivulysses;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
+                    );
 
                     if let Ok(mut guard) = pending_slot.lock() {
                         *guard = Some(full_callback_url.clone());
@@ -83,7 +95,7 @@ fn start_oauth_loopback_listener(
                         format!(
                             r#"<script>setTimeout(function(){{ window.location.replace({:?}); }}, 150);</script>
                             <a href={:?} style="display:inline-block;margin-top:18px;padding:12px 22px;border-radius:12px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;font-size:14px;">ScrivApp으로 돌아가기</a>"#,
-                            deep_link_return, deep_link_return
+                            deep_link_return, android_intent_return
                         )
                     } else {
                         r#"<script>setTimeout(function(){ window.close(); }, 600);</script>
@@ -149,8 +161,10 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_deep_link::init())
         .invoke_handler(tauri::generate_handler![
+            open_external_auth_url,
             start_oauth_loopback_listener,
             consume_oauth_loopback_result
         ])

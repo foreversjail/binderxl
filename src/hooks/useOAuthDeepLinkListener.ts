@@ -9,6 +9,7 @@ import { useScrivStore } from '../store/useScrivStore';
  */
 export function useOAuthDeepLinkListener(): void {
   const handleOAuthCallbackUrl = useScrivStore((s) => s.handleOAuthCallbackUrl);
+  const isOAuthPending = useScrivStore((s) => s.isOAuthPending);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -109,6 +110,7 @@ export function useOAuthDeepLinkListener(): void {
       // 3) Check pending result on focus/resume (for Android background -> foreground return)
       void checkPendingLoopbackResult();
       window.addEventListener('focus', onVisibilityOrFocus);
+      window.addEventListener('pageshow', onVisibilityOrFocus);
       document.addEventListener('visibilitychange', onVisibilityOrFocus);
     } else if (window.location.search.includes('code=')) {
       const fullHref = window.location.href;
@@ -122,6 +124,7 @@ export function useOAuthDeepLinkListener(): void {
     return () => {
       cancelled = true;
       window.removeEventListener('focus', onVisibilityOrFocus);
+      window.removeEventListener('pageshow', onVisibilityOrFocus);
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
       if (unlistenDeepLink) {
         unlistenDeepLink();
@@ -131,4 +134,36 @@ export function useOAuthDeepLinkListener(): void {
       }
     };
   }, [handleOAuthCallbackUrl]);
+
+  // 4) While waiting for browser OAuth approval on Android/Windows, poll pending loopback slot cleanly
+  // so returning from Chrome via Android Back/Recents immediately completes sign-in.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isOAuthPending) return;
+    const isTauri =
+      '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
+    if (!isTauri) return;
+
+    let active = true;
+    const timer = setInterval(async () => {
+      if (!active) return;
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const pendingUrl = await invoke<string | null>(
+          'consume_oauth_loopback_result'
+        );
+        if (pendingUrl && active) {
+          void handleOAuthCallbackUrl(pendingUrl).catch(() => {
+            // Error handled in store
+          });
+        }
+      } catch {
+        // Ignore
+      }
+    }, 1200);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isOAuthPending, handleOAuthCallbackUrl]);
 }

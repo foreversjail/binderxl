@@ -9,6 +9,8 @@ const PKCE_VERIFIER_KEY = 'scrivapp-google-pkce-verifier';
 const PKCE_STATE_KEY = 'scrivapp-google-pkce-state';
 const PKCE_REDIRECT_URI_KEY = 'scrivapp-google-pkce-redirect-uri';
 export const GOOGLE_CLIENT_ID_STORAGE_KEY = 'scrivapp-google-client-id-v1';
+export const GOOGLE_CLIENT_SECRET_STORAGE_KEY =
+  'scrivapp-google-client-secret-v1';
 
 export const DEFAULT_BUILTIN_GOOGLE_CLIENT_ID =
   'scrivapp-production-pkce-client.apps.googleusercontent.com';
@@ -116,17 +118,30 @@ function writeStorage(key: string, value: string | null): void {
 }
 
 /**
- * Step 7 Section 3.1: Reads production built-in Google OAuth 2.0 PKCE configuration
- * embedded via `.env` (`VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_CLIENT_SECRET`, `VITE_GOOGLE_OAUTH_REDIRECT_URI`).
+ * Step 7 Section 3.1: Reads production Google OAuth 2.0 PKCE configuration.
+ * Honors runtime credentials saved in `localStorage` (when APK was built without GitHub Secrets)
+ * and falls back to `.env` (`VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_CLIENT_SECRET`, `VITE_GOOGLE_OAUTH_REDIRECT_URI`).
  */
 export function getBuiltInGoogleOAuthConfig(): BuiltInGoogleOAuthConfig {
   const env =
     (import.meta as unknown as { env?: Record<string, string> }).env ?? {};
-  const clientId = (
+
+  const storedClientId = (readStorage(GOOGLE_CLIENT_ID_STORAGE_KEY) || '').trim();
+  const envClientId = (
     env.VITE_GOOGLE_CLIENT_ID || DEFAULT_BUILTIN_GOOGLE_CLIENT_ID
   ).trim();
-  const rawSecret = (env.VITE_GOOGLE_CLIENT_SECRET || '').trim();
+  const clientId =
+    storedClientId && storedClientId !== DEFAULT_BUILTIN_GOOGLE_CLIENT_ID
+      ? storedClientId
+      : envClientId;
+
+  const storedSecret = (
+    readStorage(GOOGLE_CLIENT_SECRET_STORAGE_KEY) || ''
+  ).trim();
+  const envSecret = (env.VITE_GOOGLE_CLIENT_SECRET || '').trim();
+  const rawSecret = storedSecret || envSecret;
   const clientSecret = rawSecret.length > 0 ? rawSecret : undefined;
+
   const nativeRedirectUri = (
     env.VITE_GOOGLE_OAUTH_REDIRECT_URI || DEFAULT_GOOGLE_DEEPLINK_REDIRECT_URI
   ).trim();
@@ -149,6 +164,11 @@ export function getBuiltInGoogleOAuthConfig(): BuiltInGoogleOAuthConfig {
 export function isRealGoogleClientIdConfigured(clientId?: string): boolean {
   const target = (clientId ?? getBuiltInGoogleOAuthConfig().clientId).trim();
   return Boolean(target && target !== DEFAULT_BUILTIN_GOOGLE_CLIENT_ID);
+}
+
+export function hasRuntimeSavedGoogleClientId(): boolean {
+  const stored = (readStorage(GOOGLE_CLIENT_ID_STORAGE_KEY) || '').trim();
+  return Boolean(stored && stored !== DEFAULT_BUILTIN_GOOGLE_CLIENT_ID);
 }
 
 /**
@@ -183,6 +203,29 @@ export function loadSavedGoogleClientId(): string {
 export function saveGoogleClientId(clientId: string): void {
   const trimmed = clientId.trim();
   writeStorage(GOOGLE_CLIENT_ID_STORAGE_KEY, trimmed ? trimmed : null);
+}
+
+export function loadSavedGoogleClientSecret(): string {
+  const stored = readStorage(GOOGLE_CLIENT_SECRET_STORAGE_KEY);
+  if (stored && stored.trim()) {
+    return stored.trim();
+  }
+  return getBuiltInGoogleOAuthConfig().clientSecret ?? '';
+}
+
+export function saveGoogleClientSecret(clientSecret: string): void {
+  const trimmed = clientSecret.trim();
+  writeStorage(GOOGLE_CLIENT_SECRET_STORAGE_KEY, trimmed ? trimmed : null);
+}
+
+export function saveGoogleOAuthCredentials(params: {
+  clientId: string;
+  clientSecret?: string;
+}): void {
+  saveGoogleClientId(params.clientId);
+  if (params.clientSecret !== undefined) {
+    saveGoogleClientSecret(params.clientSecret);
+  }
 }
 
 export function loadGoogleAuthSession(): GoogleAuthSession | null {
@@ -290,6 +333,57 @@ export async function buildGoogleOAuthAuthorizeUrl(params: {
 }
 
 /**
+ * Opens the external system default browser (Android Chrome / Samsung Internet / Windows default browser)
+ * using Tauri v2's `tauri-plugin-opener` (both Rust command & JS API) with desktop `plugin-shell` fallback.
+ * Never opens Google OAuth inside an embedded Android WebView (blocked by Google `403 disallowed_useragent`).
+ */
+async function openSystemAuthBrowser(authUrl: string): Promise<void> {
+  const errors: string[] = [];
+
+  // 1) Primary: Native Rust `open_external_auth_url` command (`tauri_plugin_opener::OpenerExt`)
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('open_external_auth_url', { url: authUrl });
+    return;
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+
+  // 2) Secondary: `@tauri-apps/plugin-opener` JS `openUrl` (Android & Desktop supported)
+  try {
+    const { openUrl } = await import('@tauri-apps/plugin-opener');
+    await openUrl(authUrl);
+    return;
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+
+  // 3) Tertiary: Chrome Custom Tabs (`inAppBrowser`) via `@tauri-apps/plugin-opener` on Android
+  try {
+    const { openUrl } = await import('@tauri-apps/plugin-opener');
+    await openUrl(authUrl, 'inAppBrowser');
+    return;
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+
+  // 4) Desktop legacy fallback: `@tauri-apps/plugin-shell`
+  try {
+    const { open } = await import('@tauri-apps/plugin-shell');
+    await open(authUrl);
+    return;
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+
+  throw new Error(
+    `시스템 기본 브라우저(Chrome 등)에서 Google 로그인 창을 열지 못했습니다. (${
+      errors[0] || '알 수 없는 오류'
+    })`
+  );
+}
+
+/**
  * Step 7 Section 3.2: Launches the one-click `[Google 계정으로 계속하기]` OAuth 2.0 + PKCE flow.
  * - On Tauri native runtime (Android / Windows), automatically spins up the local `127.0.0.1:<port>`
  *   loopback listener in Rust (and bounces Android Chrome back via `scrivulysses://oauth/callback`),
@@ -309,7 +403,7 @@ export async function launchOneClickGoogleOAuthPkce(options?: {
 
   if (!options?.openExternalUrl && !isRealGoogleClientIdConfigured(config.clientId)) {
     throw new Error(
-      'Google Cloud OAuth 클라이언트 ID가 아직 설정되지 않았습니다. 프로젝트 루트의 .env 파일(또는 GitHub Secrets)에 VITE_GOOGLE_CLIENT_ID와 VITE_GOOGLE_CLIENT_SECRET을 입력한 뒤 다시 실행해 주세요.'
+      'Google Cloud OAuth 인증 키가 아직 등록되지 않았습니다. 앱 내 [인증 키 직접 입력]에 클라이언트 ID와 보안 비밀번호를 입력하거나 GitHub Secrets에 등록해 주세요.'
     );
   }
 
@@ -349,8 +443,7 @@ export async function launchOneClickGoogleOAuthPkce(options?: {
   if (options?.openExternalUrl) {
     await options.openExternalUrl(authUrl);
   } else if (isTauri) {
-    const { open } = await import('@tauri-apps/plugin-shell');
-    await open(authUrl);
+    await openSystemAuthBrowser(authUrl);
   } else if (typeof window !== 'undefined') {
     window.location.assign(authUrl);
   }
@@ -478,6 +571,11 @@ export async function exchangeAuthorizationCodeForTokens(
 
   if (!response.ok) {
     const errText = await response.text();
+    if (errText.includes('client_secret is missing')) {
+      throw new Error(
+        '클라이언트 보안 비밀번호(Client Secret)가 누락되었습니다. 데스크톱 앱 유형의 OAuth 키는 보안 비밀번호(GOCSPX-...)를 함께 입력해 주세요.'
+      );
+    }
     throw new Error(`OAuth 2.0 토큰 교환 실패 (${response.status}): ${errText}`);
   }
 

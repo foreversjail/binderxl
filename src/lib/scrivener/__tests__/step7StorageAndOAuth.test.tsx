@@ -17,9 +17,11 @@ import {
   ensureValidAccessToken,
   getBuiltInGoogleOAuthConfig,
   GoogleDriveApiClient,
+  isRealGoogleClientIdConfigured,
   loadGoogleAuthSession,
   resetDemoDriveCloud,
   saveGoogleAuthSession,
+  saveGoogleOAuthCredentials,
   stopSilentTokenRefresh,
 } from '../../drive';
 import {
@@ -280,6 +282,20 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       const refreshedAccessToken = await ensureValidAccessToken(mockOAuthFetch);
       expect(refreshedAccessToken).toBe('ya29.silently-refreshed-token');
     });
+
+    it('honors runtime-saved OAuth Client ID and Client Secret on pre-built Android APKs when GitHub Secrets were not injected', async () => {
+      saveGoogleOAuthCredentials({
+        clientId: '9988776655-mobileapk.apps.googleusercontent.com',
+        clientSecret: 'GOCSPX-runtime-apk-secret',
+      });
+
+      expect(isRealGoogleClientIdConfigured()).toBe(true);
+      const cfg = getBuiltInGoogleOAuthConfig();
+      expect(cfg.clientId).toBe(
+        '9988776655-mobileapk.apps.googleusercontent.com'
+      );
+      expect(cfg.clientSecret).toBe('GOCSPX-runtime-apk-secret');
+    });
   });
 
   describe('3. Direct Local .scriv Folder Workflow, Real-Time Disk Sync & One-Tap Recent Projects', () => {
@@ -472,7 +488,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       container.remove();
     });
 
-    it('registers Tauri v2 dialog, shell, deep-link (desktop + mobile scrivulysses://), and full fs permissions in tauri.conf.json & capabilities/default.json', () => {
+    it('registers Tauri v2 dialog, opener (Android/Windows external browser), shell, deep-link (desktop + mobile scrivulysses://), and full fs permissions in tauri.conf.json & capabilities/default.json', () => {
       const rootDir = path.resolve(__dirname, '../../../../');
       const tauriConf = JSON.parse(
         fs.readFileSync(path.join(rootDir, 'src-tauri/tauri.conf.json'), 'utf-8')
@@ -508,6 +524,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
 
       const requiredPerms = [
         'dialog:allow-open',
+        'opener:default',
         'shell:allow-open',
         'deep-link:default',
         'fs:allow-read',
@@ -521,10 +538,16 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
         expect(cap.permissions).toContain(perm);
       }
 
+      expect(
+        cap.permissions.some(
+          (p) => typeof p === 'object' && p.identifier === 'opener:allow-open-url'
+        )
+      ).toBe(true);
+
       expect(fs.existsSync(path.join(rootDir, '.env'))).toBe(true);
     });
 
-    it('patches generated AndroidManifest.xml idempotently and configures GitHub Actions Android APK workflow without deprecated setup-android tools package', async () => {
+    it('patches generated AndroidManifest.xml idempotently (including Android 11+ browser <queries>) and configures GitHub Actions Android APK workflow without deprecated setup-android tools package', async () => {
       const rootDir = path.resolve(__dirname, '../../../../');
       const workflowPath = path.join(
         rootDir,
@@ -571,6 +594,8 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       expect(patchedOnce).toContain('READ_EXTERNAL_STORAGE');
       expect(patchedOnce).toContain('WRITE_EXTERNAL_STORAGE');
       expect(patchedOnce).toContain('MANAGE_EXTERNAL_STORAGE');
+      expect(patchedOnce).toContain('<queries>');
+      expect(patchedOnce).toContain('android:scheme="https"');
       expect(patchedOnce).toContain('android:requestLegacyExternalStorage="true"');
       expect(patchedOnce).toContain('android:launchMode="singleTask"');
       expect(patchedOnce).toContain('android:scheme="scrivulysses"');

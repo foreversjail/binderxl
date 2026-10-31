@@ -3,6 +3,7 @@ import {
   Check,
   FolderOpen,
   FolderSearch,
+  KeyRound,
   LogOut,
   RefreshCw,
   ShieldCheck,
@@ -10,6 +11,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  isRealGoogleClientIdConfigured,
+  loadSavedGoogleClientId,
+  loadSavedGoogleClientSecret,
+  saveGoogleOAuthCredentials,
+} from '../lib/drive';
 import { useScrivStore } from '../store/useScrivStore';
 import { GoogleDriveLogoIcon } from './LibraryPane';
 
@@ -36,6 +43,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const startOneClickGoogleLogin = useScrivStore(
     (s) => s.startOneClickGoogleLogin
   );
+  const setOAuthClientId = useScrivStore((s) => s.setOAuthClientId);
   const disconnectGoogleDrive = useScrivStore((s) => s.disconnectGoogleDrive);
   const refreshDriveProjectList = useScrivStore(
     (s) => s.refreshDriveProjectList
@@ -50,11 +58,56 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [isPickingLocal, setIsPickingLocal] = useState(false);
+  const [showAuthKeySetup, setShowAuthKeySetup] = useState(false);
+  const [authClientIdDraft, setAuthClientIdDraft] = useState('');
+  const [authClientSecretDraft, setAuthClientSecretDraft] = useState('');
 
   if (!isOpen) return null;
 
+  const openAuthKeySetupForm = () => {
+    const currentId = isRealGoogleClientIdConfigured()
+      ? loadSavedGoogleClientId()
+      : '';
+    setAuthClientIdDraft(currentId);
+    setAuthClientSecretDraft(loadSavedGoogleClientSecret());
+    setShowAuthKeySetup(true);
+  };
+
   const handleOneClickGoogleSignIn = async () => {
     setActionError(null);
+    if (!isRealGoogleClientIdConfigured()) {
+      openAuthKeySetupForm();
+      setActionError(
+        'APK 빌드 시 인증 키(GitHub Secrets)가 포함되지 않았습니다. 아래에 Google Cloud 데스크톱 앱 클라이언트 ID와 보안 비밀번호를 한 번만 입력하면 기기에 저장되어 바로 로그인 창이 열립니다.'
+      );
+      return;
+    }
+    try {
+      await startOneClickGoogleLogin();
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Google OAuth 로그인 창을 열지 못했습니다.'
+      );
+    }
+  };
+
+  const handleSaveAuthKeysAndLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionError(null);
+    const trimmedId = authClientIdDraft.trim();
+    const trimmedSecret = authClientSecretDraft.trim();
+    if (!trimmedId) {
+      setActionError('클라이언트 ID를 입력해 주세요.');
+      return;
+    }
+    saveGoogleOAuthCredentials({
+      clientId: trimmedId,
+      clientSecret: trimmedSecret,
+    });
+    setOAuthClientId(trimmedId);
+    setShowAuthKeySetup(false);
     try {
       await startOneClickGoogleLogin();
     } catch (err) {
@@ -247,6 +300,70 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         : 'Google 계정으로 계속하기'}
                     </span>
                   </button>
+
+                  {!driveStatus.connected && !isOAuthPending && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (showAuthKeySetup) {
+                          setShowAuthKeySetup(false);
+                        } else {
+                          openAuthKeySetupForm();
+                        }
+                      }}
+                      className="flex min-h-[32px] w-full items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      <span>
+                        {showAuthKeySetup
+                          ? '인증 키 입력란 닫기'
+                          : '인증 키 직접 입력 · 변경'}
+                      </span>
+                    </button>
+                  )}
+
+                  {showAuthKeySetup && (
+                    <form
+                      onSubmit={(e) => void handleSaveAuthKeysAndLogin(e)}
+                      className="space-y-2 rounded-xl border border-[var(--divider)] bg-[var(--surface-library)] p-3"
+                    >
+                      <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        Google Cloud Console에서 발급한 <strong>데스크톱 앱</strong> 유형의
+                        클라이언트 ID와 보안 비밀번호를 입력하면 기기에 영구 저장됩니다.
+                      </p>
+                      <input
+                        type="text"
+                        value={authClientIdDraft}
+                        onChange={(e) => setAuthClientIdDraft(e.target.value)}
+                        placeholder="클라이언트 ID 붙여넣기 (예: 1234567890-abcdef...)"
+                        aria-label="클라우드 클라이언트 ID"
+                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 font-mono text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
+                      />
+                      <input
+                        type="password"
+                        value={authClientSecretDraft}
+                        onChange={(e) => setAuthClientSecretDraft(e.target.value)}
+                        placeholder="보안 비밀번호 (예: GOCSPX-...)"
+                        aria-label="클라우드 클라이언트 보안 비밀번호"
+                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 font-mono text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
+                      />
+                      <div className="flex gap-2 pt-0.5">
+                        <button
+                          type="submit"
+                          className="flex min-h-[40px] flex-1 items-center justify-center rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:opacity-90"
+                        >
+                          저장 후 로그인 창 열기
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowAuthKeySetup(false)}
+                          className="flex min-h-[40px] items-center justify-center rounded-lg bg-black/[0.05] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.08]"
+                        >
+                          취소
+                        </button>
+                      </div>
+                    </form>
+                  )}
 
                   {isOAuthPending && (
                     <button
