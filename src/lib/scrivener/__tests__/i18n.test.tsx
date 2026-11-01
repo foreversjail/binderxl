@@ -7,10 +7,14 @@ import { EditorPane } from '../../../components/EditorPane';
 import { LibraryPane } from '../../../components/LibraryPane';
 import { SettingsModal } from '../../../components/SettingsModal';
 import { SheetListPane } from '../../../components/SheetListPane';
+import {
+  clearSavedSettingsFromDb,
+  EDITOR_SETTINGS_STORAGE_KEY,
+} from '../../db';
 import { clearGoogleAuthSession } from '../../drive';
 import { detectDeviceLocale, resolveAppLocale } from '../../i18n';
 import {
-  DEFAULT_SETTINGS,
+  createDefaultSettings,
   useScrivStore,
 } from '../../../store/useScrivStore';
 import { formatCounter } from '../../../utils/treeUtils';
@@ -31,17 +35,19 @@ function mockDeviceNavigatorLanguages(
   });
 }
 
-describe('Multi-language i18n (Korean when device is ko*, English for all other languages)', () => {
+describe('Multi-language i18n (Korean / English only, auto-initialized from system language)', () => {
   beforeEach(async () => {
     window.localStorage.clear();
+    await clearSavedSettingsFromDb();
     clearGoogleAuthSession();
     mockDeviceNavigatorLanguages('ko-KR', ['ko-KR', 'ko']);
-    useScrivStore.getState().updateSettings(DEFAULT_SETTINGS);
+    useScrivStore.setState({ settings: createDefaultSettings() });
     await useScrivStore.getState().hydrateFromStorage();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     mockDeviceNavigatorLanguages('ko-KR', ['ko-KR', 'ko']);
+    await clearSavedSettingsFromDb();
   });
 
   it('resolves Korean ONLY when primary device language starts with ko, and English for all other languages', () => {
@@ -79,7 +85,7 @@ describe('Multi-language i18n (Korean when device is ko*, English for all other 
     expect(detectDeviceLocale({ language: '', languages: [] })).toBe('en');
     expect(detectDeviceLocale(null)).toBe('en');
 
-    // Manual override takes precedence over device language
+    // Direct locale resolution & legacy 'system' fallback
     expect(
       resolveAppLocale('en', { language: 'ko-KR', languages: ['ko-KR'] })
     ).toBe('en');
@@ -91,9 +97,12 @@ describe('Multi-language i18n (Korean when device is ko*, English for all other 
     ).toBe('en');
   });
 
-  it('automatically renders English UI across panes & modals when device language is non-Korean (e.g. ja-JP / en-US)', async () => {
+  it('defaults to English on non-Korean systems (and Korean on ko systems) with NO "System Default" option in Settings', async () => {
+    // Fresh start on a Japanese/English system -> defaults directly to 'en'
+    await clearSavedSettingsFromDb();
     mockDeviceNavigatorLanguages('ja-JP', ['ja-JP', 'en-US']);
-    expect(useScrivStore.getState().settings.language).toBe('system');
+    await useScrivStore.getState().hydrateFromStorage();
+    expect(useScrivStore.getState().settings.language).toBe('en');
 
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -123,14 +132,35 @@ describe('Multi-language i18n (Korean when device is ko*, English for all other 
     expect(container.textContent).toContain('No Scrivener Project Open');
 
     // SettingsModal tabs render in English
-    const tabLabels = Array.from(container.querySelectorAll('[role="tab"]')).map(
-      (el) => el.textContent?.trim()
-    );
+    const tabs = container.querySelectorAll('[role="tab"]');
+    const tabLabels = Array.from(tabs).map((el) => el.textContent?.trim());
     expect(tabLabels).toEqual([
       'Theme & Type',
       'Editor & Writing',
       'Sync & Account',
     ]);
+
+    // Header language select has ONLY 2 options ('ko', 'en') and defaults to 'en'
+    const headerSelect = container.querySelector(
+      '[data-testid="header-language-select"]'
+    ) as HTMLSelectElement;
+    expect(headerSelect).not.toBeNull();
+    expect(
+      Array.from(headerSelect.options).map((o) => o.value)
+    ).toEqual(['ko', 'en']);
+    expect(headerSelect.value).toBe('en');
+
+    // Switch to 'Editor & Writing' tab -> ONLY 2 language radios ('ko', 'en'), NO 'system' option
+    await act(async () => {
+      (tabs[1] as HTMLButtonElement).click();
+    });
+    const langRadios = Array.from(
+      container.querySelectorAll('input[type="radio"][name="app-language"]')
+    ) as HTMLInputElement[];
+    expect(langRadios.map((r) => r.value)).toEqual(['ko', 'en']);
+    expect(langRadios[0].checked).toBe(false);
+    expect(langRadios[1].checked).toBe(true);
+    expect(container.textContent).not.toMatch(/시스템 기본값|System Default/i);
 
     // DriveProjectExplorerModal renders in English
     expect(container.textContent).toContain(
@@ -144,8 +174,22 @@ describe('Multi-language i18n (Korean when device is ko*, English for all other 
     container.remove();
   });
 
-  it('updates <html lang="..."> on device languagechange event and persists manual language selection in Settings', async () => {
-    mockDeviceNavigatorLanguages('en-US', ['en-US']);
+  it('migrates legacy "system" saved setting and persists manual ko/en selection across hydration', async () => {
+    // Legacy saved settings with language: 'system' on a Korean OS -> migrates to 'ko'
+    mockDeviceNavigatorLanguages('ko-KR', ['ko-KR']);
+    window.localStorage.setItem(
+      EDITOR_SETTINGS_STORAGE_KEY,
+      JSON.stringify({ counterMode: 'chars', language: 'system' })
+    );
+    await useScrivStore.getState().hydrateFromStorage();
+    expect(useScrivStore.getState().settings.language).toBe('ko');
+
+    // Legacy saved settings with language: 'system' on a French OS -> migrates to 'en'
+    mockDeviceNavigatorLanguages('fr-FR', ['fr-FR']);
+    window.localStorage.setItem(
+      EDITOR_SETTINGS_STORAGE_KEY,
+      JSON.stringify({ counterMode: 'chars', language: 'system' })
+    );
 
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -155,57 +199,35 @@ describe('Multi-language i18n (Korean when device is ko*, English for all other 
       root.render(<App />);
     });
 
-    expect(document.documentElement.lang).toBe('en');
-
-    // Simulate OS/browser language changing to Korean while preference is 'system'
-    await act(async () => {
-      mockDeviceNavigatorLanguages('ko-KR', ['ko-KR', 'ko']);
-      window.dispatchEvent(new Event('languagechange'));
-    });
-    expect(document.documentElement.lang).toBe('ko');
-
-    // Open Settings and manually switch language to English via header selector & writing tab radios
-    await act(async () => {
-      useScrivStore.getState().setSettingsOpen(true);
-    });
-
-    const headerSelect = container.querySelector(
-      '[data-testid="header-language-select"]'
-    ) as HTMLSelectElement;
-    expect(headerSelect).not.toBeNull();
-
-    await act(async () => {
-      headerSelect.value = 'en';
-      headerSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-
     expect(useScrivStore.getState().settings.language).toBe('en');
     expect(document.documentElement.lang).toBe('en');
 
-    // Switch to 'Editor & Writing' tab and verify language radio group is rendered & can switch to 'ko'
+    // Open Settings -> 'Editor & Writing' tab -> click Korean ('ko') radio
+    await act(async () => {
+      useScrivStore.getState().setSettingsOpen(true);
+    });
     const tabs = container.querySelectorAll('[role="tab"]');
     await act(async () => {
       (tabs[1] as HTMLButtonElement).click();
     });
 
-    const langRadios = container.querySelectorAll(
-      'input[type="radio"][name="app-language"]'
-    );
-    expect(langRadios).toHaveLength(3);
+    const langRadios = Array.from(
+      container.querySelectorAll('input[type="radio"][name="app-language"]')
+    ) as HTMLInputElement[];
+    expect(langRadios).toHaveLength(2);
+    expect(langRadios[1].checked).toBe(true); // 'en' initially selected
 
-    // Even if device is 'fr-FR', manual 'ko' keeps Korean UI and persists across hydration
-    mockDeviceNavigatorLanguages('fr-FR', ['fr-FR']);
     await act(async () => {
-      (langRadios[1] as HTMLInputElement).click();
+      langRadios[0].click(); // switch to 'ko'
     });
 
     expect(useScrivStore.getState().settings.language).toBe('ko');
     expect(document.documentElement.lang).toBe('ko');
 
-    // Verify persistence across store reset + hydrateFromStorage
+    // Verify persistence across store reset + hydrateFromStorage even when OS is 'fr-FR'
     await act(async () => {
       useScrivStore.setState({
-        settings: { ...DEFAULT_SETTINGS, language: 'system' },
+        settings: { ...createDefaultSettings(), language: 'en' },
       });
       await useScrivStore.getState().hydrateFromStorage();
     });

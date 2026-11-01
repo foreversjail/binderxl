@@ -162,9 +162,6 @@ export interface AppMessages {
       selectAria: string;
       description: (resolvedLabel: string) => string;
       options: {
-        system: string;
-        systemShort: string;
-        systemDesc: string;
         ko: string;
         koDesc: string;
         en: string;
@@ -547,15 +544,12 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         sectionTitle: '언어 설정 (Language)',
         selectAria: '앱 표시 언어 선택',
         description: (resolvedLabel) =>
-          `현재 적용 언어: ${resolvedLabel} (기기 언어가 한국어일 때 한국어, 그 외 모든 언어는 영어로 자동 표시됩니다)`,
+          `현재 표시 언어: ${resolvedLabel} (초기 기본값은 시스템 언어가 한국어면 한국어, 그 외에는 영어로 설정됩니다)`,
         options: {
-          system: '시스템 기본값 (기기 언어 자동 감지)',
-          systemShort: '자동 (기기 언어)',
-          systemDesc: '기기 언어가 한국어면 한국어, 그 외에는 영어로 표시',
           ko: '한국어 (Korean)',
-          koDesc: '기기 언어 설정과 무관하게 항상 한국어로 표시',
+          koDesc: '앱 인터페이스를 한국어로 표시합니다',
           en: 'English (영어)',
-          enDesc: 'Always display the app interface in English',
+          enDesc: 'Display the app interface in English',
         },
       },
       colorPickerAria: (label) => `${label} 컬러 피커`,
@@ -985,16 +979,12 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         sectionTitle: 'Language (언어)',
         selectAria: 'Select app display language',
         description: (resolvedLabel) =>
-          `Active language: ${resolvedLabel} (Korean when device language is Korean; English for all other languages)`,
+          `Current display language: ${resolvedLabel} (Defaults to Korean on Korean systems, and English on all other systems)`,
         options: {
-          system: 'System Default (Auto-detect device language)',
-          systemShort: 'Auto (Device)',
-          systemDesc:
-            'Korean if device language is Korean; English for all other languages',
           ko: '한국어 (Korean)',
-          koDesc: 'Always display the app interface in Korean',
+          koDesc: '앱 인터페이스를 한국어로 표시합니다',
           en: 'English',
-          enDesc: 'Always display the app interface in English',
+          enDesc: 'Display the app interface in English',
         },
       },
       colorPickerAria: (label) => `${label} color picker`,

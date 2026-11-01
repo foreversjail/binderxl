@@ -40,7 +40,11 @@ import {
   MIN_AUTO_SAVE_INTERVAL_SEC,
   normalizeAutoSaveIntervalSec,
 } from '../types/scrivener';
-import { isValidHexColor, normalizeHexColor } from '../utils/themeCssVars';
+import {
+  isDarkHexColor,
+  isValidHexColor,
+  normalizeHexColor,
+} from '../utils/themeCssVars';
 import { GoogleDriveLogoIcon } from './LibraryPane';
 
 interface HexColorFieldProps {
@@ -210,11 +214,6 @@ const LanguageSettingsSection: React.FC<LanguageSettingsSectionProps> = ({
     desc: string;
   }[] = [
     {
-      id: 'system',
-      title: t.settings.language.options.system,
-      desc: t.settings.language.options.systemDesc,
-    },
-    {
       id: 'ko',
       title: t.settings.language.options.ko,
       desc: t.settings.language.options.koDesc,
@@ -245,7 +244,7 @@ const LanguageSettingsSection: React.FC<LanguageSettingsSectionProps> = ({
         className="space-y-2"
       >
         {options.map((opt) => {
-          const selected = language === opt.id;
+          const selected = locale === opt.id && (language === 'ko' || language === 'en' ? language === opt.id : locale === opt.id);
           return (
             <label
               key={opt.id}
@@ -312,7 +311,7 @@ const AutoSaveSettingsSection: React.FC<AutoSaveSettingsSectionProps> = ({
   };
 
   return (
-    <section className="space-y-2.5">
+    <section className="space-y-2.5" data-testid="autosave-settings-section">
       <div className="flex items-center gap-1.5">
         <Clock className="h-3.5 w-3.5 text-[var(--accent)]" />
         <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -423,7 +422,7 @@ export type SettingsTabId = 'theme' | 'writing' | 'sync';
  * into 3 clean tabs: [테마 & 조판], [에디터 & 집필], [동기화 & 계정].
  */
 export const SettingsModal: React.FC = () => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const isSettingsOpen = useScrivStore((s) => s.isSettingsOpen);
   const setSettingsOpen = useScrivStore((s) => s.setSettingsOpen);
   const setProjectExplorerOpen = useScrivStore((s) => s.setProjectExplorerOpen);
@@ -496,6 +495,29 @@ export const SettingsModal: React.FC = () => {
   const isCustomPresetSelected = Boolean(
     activePresetId && customPresets.some((p) => p.id === activePresetId)
   );
+
+  const isDarkTheme = isDarkHexColor(activeConfig.backgroundColor);
+  const dropdownBgHex = normalizeHexColor(
+    activeConfig.backgroundColor,
+    isDarkTheme ? '#181A1F' : '#FBFBF9'
+  );
+  const dropdownTextHex = normalizeHexColor(
+    activeConfig.textColor,
+    isDarkTheme ? '#E2E8F0' : '#1D1E20'
+  );
+  const dropdownSelectStyle: React.CSSProperties = {
+    backgroundColor: dropdownBgHex,
+    color: dropdownTextHex,
+    colorScheme: isDarkTheme ? 'dark' : 'light',
+  };
+  const dropdownOptionStyle: React.CSSProperties = {
+    backgroundColor: dropdownBgHex,
+    color: dropdownTextHex,
+  };
+  const dropdownDisabledOptionStyle: React.CSSProperties = {
+    backgroundColor: dropdownBgHex,
+    color: isDarkTheme ? '#94A3B8' : '#64748B',
+  };
 
   const counterRadioOptions: {
     id: CounterMode;
@@ -650,19 +672,21 @@ export const SettingsModal: React.FC = () => {
               <select
                 data-testid="header-language-select"
                 aria-label={t.settings.language.selectAria}
-                value={settings.language}
+                value={locale}
+                style={dropdownSelectStyle}
                 onChange={(e) =>
                   updateSettings({
                     language: e.target.value as LanguagePreference,
                   })
                 }
-                className="min-h-[38px] cursor-pointer appearance-none rounded-xl border border-[var(--divider)] bg-black/[0.03] pl-7 pr-6 text-[11px] font-medium text-[var(--text-primary)] outline-none transition-colors hover:bg-black/[0.05] focus:border-[var(--accent)] dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+                className="min-h-[38px] cursor-pointer appearance-none rounded-xl border border-[var(--divider)] bg-[var(--surface-sheets)] pl-7 pr-6 text-[11px] font-medium text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--accent)]"
               >
-                <option value="system">
-                  {t.settings.language.options.systemShort}
+                <option value="ko" style={dropdownOptionStyle}>
+                  한국어
                 </option>
-                <option value="ko">한국어</option>
-                <option value="en">English</option>
+                <option value="en" style={dropdownOptionStyle}>
+                  English
+                </option>
               </select>
               <ChevronDown className="pointer-events-none absolute right-2 h-3 w-3 text-[var(--text-muted)]" />
             </div>
@@ -749,21 +773,33 @@ export const SettingsModal: React.FC = () => {
                     id="preset-select-dropdown"
                     aria-label={t.settings.theme.presetSelectAria}
                     value={activePresetId ?? '__custom_unsaved__'}
+                    style={dropdownSelectStyle}
                     onChange={(e) => {
                       if (e.target.value !== '__custom_unsaved__') {
                         applyPreset(e.target.value);
                       }
                     }}
-                    className="min-h-[44px] w-full appearance-none rounded-xl border border-[var(--divider)] bg-black/[0.03] pl-3.5 pr-9 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)] dark:bg-white/[0.05]"
+                    className="min-h-[44px] w-full appearance-none rounded-xl border border-[var(--divider)] bg-[var(--surface-sheets)] pl-3.5 pr-9 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   >
                     {activePresetId === null && (
-                      <option value="__custom_unsaved__" disabled>
+                      <option
+                        value="__custom_unsaved__"
+                        disabled
+                        style={dropdownDisabledOptionStyle}
+                      >
                         {t.settings.theme.customUnsavedOption}
                       </option>
                     )}
-                    <optgroup label={t.settings.theme.builtInGroupLabel}>
+                    <optgroup
+                      label={t.settings.theme.builtInGroupLabel}
+                      style={dropdownOptionStyle}
+                    >
                       {BUILTIN_PRESETS.map((preset) => (
-                        <option key={preset.id} value={preset.id}>
+                        <option
+                          key={preset.id}
+                          value={preset.id}
+                          style={dropdownOptionStyle}
+                        >
                           {preset.id === 'builtin-ulysses-light' ||
                           preset.id === 'light'
                             ? t.settings.theme.lightPresetName
@@ -775,9 +811,16 @@ export const SettingsModal: React.FC = () => {
                       ))}
                     </optgroup>
                     {customPresets.length > 0 && (
-                      <optgroup label={t.settings.theme.customGroupLabel}>
+                      <optgroup
+                        label={t.settings.theme.customGroupLabel}
+                        style={dropdownOptionStyle}
+                      >
                         {customPresets.map((preset) => (
-                          <option key={preset.id} value={preset.id}>
+                          <option
+                            key={preset.id}
+                            value={preset.id}
+                            style={dropdownOptionStyle}
+                          >
                             {t.settings.theme.customPresetMeta(
                               preset.name,
                               preset.config.fontSize,
@@ -1080,20 +1123,13 @@ export const SettingsModal: React.FC = () => {
              ================================================================ */}
           {activeTab === 'writing' && (
             <div className="space-y-6">
-              {/* Language Settings (ko / en / system auto-detect) */}
+              {/* Language Settings (Korean / English) */}
               <LanguageSettingsSection
                 language={settings.language}
                 onChangeLanguage={(language) => updateSettings({ language })}
               />
 
               <div className="h-px bg-[var(--divider)]" />
-
-              {/* Auto-Save / Auto-Sync Settings */}
-              <AutoSaveSettingsSection
-                autoSaveEnabled={settings.autoSaveEnabled}
-                autoSaveIntervalSec={settings.autoSaveIntervalSec}
-                onUpdate={updateSettings}
-              />
 
               {/* Smart Punctuation */}
               <section className="space-y-2.5">
@@ -1290,7 +1326,7 @@ export const SettingsModal: React.FC = () => {
                 </button>
               </section>
 
-              {/* 3) [지금 즉시 동기화] & [오프라인 캐시 초기화] Buttons */}
+              {/* 3) Auto-Save / Auto-Sync Settings + [지금 즉시 동기화] & [오프라인 캐시 초기화] */}
               <AutoSaveSettingsSection
                 autoSaveEnabled={settings.autoSaveEnabled}
                 autoSaveIntervalSec={settings.autoSaveIntervalSec}

@@ -194,7 +194,7 @@ describe('Configurable Auto-Save / Auto-Sync (100s Default, Second Precision, ON
     ).toBe('수동 저장 전에는 디스크에 쓰지 않음');
   });
 
-  it('allows toggling auto-save ON/OFF and editing seconds in SettingsModal UI with persistence', async () => {
+  it('renders auto-save/sync settings ONLY in [동기화 & 계정] tab (not in [에디터 & 집필]) and persists changes', async () => {
     useScrivStore.getState().setSettingsOpen(true);
 
     const container = document.createElement('div');
@@ -205,11 +205,31 @@ describe('Configurable Auto-Save / Auto-Sync (100s Default, Second Precision, ON
       root.render(<SettingsModal />);
     });
 
-    // Switch to [동기화 & 계정] tab
     const tabButtons = container.querySelectorAll('[role="tab"]');
+
+    // Tab 1 ([테마 & 조판]): no auto-save section
+    expect(
+      container.querySelector('[data-testid="autosave-settings-section"]')
+    ).toBeNull();
+
+    // Tab 2 ([에디터 & 집필]): auto-save section MUST NOT exist here
+    await act(async () => {
+      (tabButtons[1] as HTMLButtonElement).click();
+    });
+    expect(
+      container.querySelector('[data-testid="autosave-settings-section"]')
+    ).toBeNull();
+    expect(
+      container.querySelector('input[aria-label="자동 저장 주기 (초)"]')
+    ).toBeNull();
+
+    // Switch to Tab 3 ([동기화 & 계정]): auto-save section IS rendered here
     await act(async () => {
       (tabButtons[2] as HTMLButtonElement).click();
     });
+    expect(
+      container.querySelector('[data-testid="autosave-settings-section"]')
+    ).not.toBeNull();
 
     const secInput = container.querySelector(
       'input[aria-label="자동 저장 주기 (초)"]'

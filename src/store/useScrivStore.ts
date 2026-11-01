@@ -4,6 +4,7 @@ import {
   ConflictResolutionStrategy,
   DesktopLayoutMode,
   DEFAULT_AUTO_SAVE_INTERVAL_SEC,
+  detectDeviceLocale,
   DocumentData,
   DriveProjectMapping,
   DriveScrivFolderSummary,
@@ -12,6 +13,7 @@ import {
   LanguagePreference,
   MobilePane,
   normalizeAutoSaveIntervalSec,
+  normalizeLanguagePreference,
   RecentLocalProject,
   StorageBackendKind,
   SyncConflictInfo,
@@ -93,38 +95,44 @@ import {
   touchItemModified,
 } from '../utils/treeUtils';
 
-export const DEFAULT_SETTINGS: EditorSettings = {
-  counterMode: 'chars',
-  autoSaveEnabled: true,
-  autoSaveIntervalSec: DEFAULT_AUTO_SAVE_INTERVAL_SEC,
-  language: 'system',
-};
+export function createDefaultSettings(): EditorSettings {
+  return {
+    counterMode: 'chars',
+    autoSaveEnabled: true,
+    autoSaveIntervalSec: DEFAULT_AUTO_SAVE_INTERVAL_SEC,
+    language: detectDeviceLocale(),
+  };
+}
+
+export const DEFAULT_SETTINGS: EditorSettings = createDefaultSettings();
 
 function normalizeEditorSettings(
   partial?: Partial<EditorSettings>,
-  base: EditorSettings = DEFAULT_SETTINGS
+  base?: EditorSettings
 ): EditorSettings {
-  if (!partial) return { ...base };
+  const effectiveBase = base ?? createDefaultSettings();
+  if (!partial) return { ...effectiveBase };
   const counterMode =
     partial.counterMode === 'chars' ||
     partial.counterMode === 'charsNoSpace' ||
     partial.counterMode === 'words'
       ? partial.counterMode
-      : base.counterMode;
+      : effectiveBase.counterMode;
   const autoSaveEnabled =
     typeof partial.autoSaveEnabled === 'boolean'
       ? partial.autoSaveEnabled
-      : base.autoSaveEnabled;
+      : effectiveBase.autoSaveEnabled;
   const autoSaveIntervalSec =
     partial.autoSaveIntervalSec !== undefined
       ? normalizeAutoSaveIntervalSec(partial.autoSaveIntervalSec)
-      : base.autoSaveIntervalSec;
+      : effectiveBase.autoSaveIntervalSec;
+  const rawLanguage = (partial as { language?: unknown }).language;
   const language: LanguagePreference =
-    partial.language === 'system' ||
-    partial.language === 'ko' ||
-    partial.language === 'en'
-      ? partial.language
-      : base.language;
+    rawLanguage === 'ko' || rawLanguage === 'en'
+      ? rawLanguage
+      : rawLanguage !== undefined
+        ? detectDeviceLocale()
+        : normalizeLanguagePreference(effectiveBase.language);
   return {
     counterMode,
     autoSaveEnabled,
@@ -450,7 +458,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   isDistractionFree: false,
   isInspectorOpen: false,
   isSettingsOpen: false,
-  settings: DEFAULT_SETTINGS,
+  settings: createDefaultSettings(),
 
   getDriveClient: () => {
     if (customDriveClientOverride) return customDriveClientOverride;
@@ -751,7 +759,9 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const nextSyncItems = hydratedState.syncItems ?? {};
     const effectiveStorageKind = hydratedState.storageKind ?? 'gdrive';
     const dirtyCount = countDirtyItems(nextSyncItems);
-    const hydratedSettings = normalizeEditorSettings(savedSettings, get().settings);
+    const hydratedSettings = savedSettings
+      ? normalizeEditorSettings(savedSettings, createDefaultSettings())
+      : createDefaultSettings();
 
     const isOAuthConnected = Boolean(savedAuth && savedAuth.mode === 'oauth');
     const driveMode: GoogleDriveAccountStatus['mode'] =

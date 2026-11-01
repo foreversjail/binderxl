@@ -18,6 +18,7 @@ import {
 import { decodeRtfToPlainText } from '../rtfCodec';
 import { useScrivStore } from '../../../store/useScrivStore';
 import { useThemeStudioStore } from '../../../store/useThemeStudioStore';
+import { applyThemeCssVariables } from '../../../utils/themeCssVars';
 
 // Enable React 18 act() environment flag for clean DOM testing
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,11 +27,12 @@ describe('Step 6: Unified Settings Modal, Android Back UX, Emergency Flush & Tau
   beforeEach(async () => {
     window.localStorage.clear();
     clearGoogleAuthSession();
+    useThemeStudioStore.getState().applyPreset('builtin-ulysses-light');
     await useScrivStore.getState().resetToMockProject();
   });
 
   describe('1. Unified 3-Tab Settings Modal ([테마 & 조판], [에디터 & 집필], [동기화 & 계정])', () => {
-    it('renders all 3 tabs and connects presets, typography, writing switches, counter radios, sync controls & OAuth Client ID', async () => {
+    it('renders all 3 tabs and connects presets, dark dropdown contrast, typography, writing switches, counter radios & sync controls', async () => {
       useScrivStore.getState().setSettingsOpen(true);
 
       const container = document.createElement('div');
@@ -65,6 +67,27 @@ describe('Step 6: Unified Settings Modal, Android Back UX, Emergency Flush & Tau
       expect(
         container.querySelector('[data-testid="typography-mini-preview"]')
       ).not.toBeNull();
+
+      // Switch to Dark Theme and verify dropdown & option contrast (no white-on-white!)
+      await act(async () => {
+        useThemeStudioStore.getState().applyPreset('builtin-ulysses-dark');
+        applyThemeCssVariables(
+          useThemeStudioStore.getState().activeConfig,
+          useThemeStudioStore.getState().customFonts
+        );
+      });
+      expect(document.documentElement.style.colorScheme).toBe('dark');
+      expect(presetSelect!.style.colorScheme).toBe('dark');
+      expect(presetSelect!.style.backgroundColor).toBe('rgb(27, 28, 31)');
+      expect(presetSelect!.style.color).toBe('rgb(226, 228, 233)');
+      for (const opt of Array.from(presetSelect!.querySelectorAll('option'))) {
+        expect((opt as HTMLOptionElement).style.backgroundColor).toBe(
+          'rgb(27, 28, 31)'
+        );
+        expect((opt as HTMLOptionElement).style.color).toBe(
+          'rgb(226, 228, 233)'
+        );
+      }
 
       // Save a custom preset and delete it via UI
       const presetInput = container.querySelector(
@@ -101,6 +124,9 @@ describe('Step 6: Unified Settings Modal, Android Back UX, Emergency Flush & Tau
       );
       expect(container.textContent).toContain('타자기 스크롤 모드');
       expect(container.textContent).toContain('문단 포커스 모드');
+      expect(
+        container.querySelector('[data-testid="autosave-settings-section"]')
+      ).toBeNull();
 
       // Counter Radio Buttons
       const radios = container.querySelectorAll(
@@ -116,6 +142,9 @@ describe('Step 6: Unified Settings Modal, Android Back UX, Emergency Flush & Tau
       await act(async () => {
         (tabButtons[2] as HTMLButtonElement).click();
       });
+      expect(
+        container.querySelector('[data-testid="autosave-settings-section"]')
+      ).not.toBeNull();
       expect(container.textContent).toContain('지금 즉시 동기화');
       expect(container.textContent).toContain('오프라인 캐시 초기화');
       expect(container.textContent).toContain('Google 계정으로 계속하기');
@@ -190,7 +219,7 @@ describe('Step 6: Unified Settings Modal, Android Back UX, Emergency Flush & Tau
         '998877-myclient.apps.googleusercontent.com'
       );
 
-      // Edit sheet & click [지금 즉시 동기화] without waiting 3s debounce
+      // Edit sheet & click [지금 즉시 동기화] without waiting debounce
       const sheetId = useScrivStore.getState().selectedSheetId!;
       useScrivStore
         .getState()

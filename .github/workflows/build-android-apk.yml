@@ -105,7 +105,10 @@ jobs:
           if [ ! -d "src-tauri/gen/android" ]; then
             npx tauri android init --ci --skip-targets-install
           fi
-          npx tauri icon src/assets/icon.png --fit contain
+          npx tauri icon src/assets/icon.jpg --ios-color "#69B4C5"
+          if [ -f "src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml" ]; then
+            sed -i 's/#FFFFFF/#69B4C5/gi' src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
+          fi
           node scripts/patch-android-manifest.mjs
 
       - name: 10. Build Tauri Android Release APK (ARM64)

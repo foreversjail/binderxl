@@ -138,7 +138,71 @@ export interface CustomFontMeta {
 export type CounterMode = 'chars' | 'charsNoSpace' | 'words';
 
 export type AppLocale = 'ko' | 'en';
-export type LanguagePreference = 'system' | AppLocale;
+export type LanguagePreference = AppLocale;
+
+export interface NavigatorLocaleSource {
+  language?: string;
+  languages?: readonly string[];
+}
+
+/**
+ * Resolves the device/OS primary language:
+ * - If the user's primary device language starts with `'ko'` (e.g. `'ko'`, `'ko-KR'`, `'ko_KR'`),
+ *   returns `'ko'` (Korean).
+ * - For ALL other device languages (`'en-US'`, `'ja-JP'`, `'zh-CN'`, `'fr-FR'`, etc.),
+ *   returns `'en'` (English).
+ */
+export function detectDeviceLocale(
+  nav?: NavigatorLocaleSource | null
+): AppLocale {
+  const source =
+    nav !== undefined
+      ? nav
+      : typeof navigator !== 'undefined'
+        ? navigator
+        : null;
+
+  let primary = '';
+
+  if (source?.languages && source.languages.length > 0) {
+    const firstValid = source.languages.find(
+      (tag) => typeof tag === 'string' && tag.trim().length > 0
+    );
+    if (firstValid) {
+      primary = firstValid.trim();
+    }
+  }
+
+  if (!primary && typeof source?.language === 'string' && source.language.trim()) {
+    primary = source.language.trim();
+  }
+
+  if (!primary && nav === undefined && !source && typeof Intl !== 'undefined') {
+    try {
+      const intlLocale = Intl.DateTimeFormat().resolvedOptions().locale;
+      if (intlLocale) {
+        primary = intlLocale.trim();
+      }
+    } catch {
+      // Ignore Intl resolution fallback errors
+    }
+  }
+
+  if (/^ko(?:$|[-_])/i.test(primary)) {
+    return 'ko';
+  }
+  return 'en';
+}
+
+export function normalizeLanguagePreference(
+  value: unknown,
+  nav?: NavigatorLocaleSource | null
+): LanguagePreference {
+  if (value === 'ko' || value === 'en') {
+    return value;
+  }
+  return detectDeviceLocale(nav);
+}
 
 export interface TypographyThemeConfig {
   // Color settings (HEX)

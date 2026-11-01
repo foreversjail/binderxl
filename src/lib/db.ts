@@ -464,6 +464,24 @@ export async function saveSettingsToDb(settings: EditorSettings): Promise<void> 
   }
 }
 
+export async function clearSavedSettingsFromDb(): Promise<void> {
+  memorySettings = undefined;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(EDITOR_SETTINGS_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (!isIndexedDbSupported()) return;
+  try {
+    const db = await getDb();
+    await db.delete('settings', USER_SETTINGS_KEY);
+  } catch (err) {
+    console.warn('IndexedDB clearSavedSettingsFromDb fallback:', err);
+  }
+}
+
 /**
  * Custom Fonts persistence in IndexedDB `custom_fonts` store
  */

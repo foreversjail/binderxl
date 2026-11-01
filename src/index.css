@@ -50,6 +50,22 @@ textarea,
   -webkit-user-select: text;
 }
 
+/* Native <select> / <option> / <optgroup> popup contrast in Light & Dark modes */
+select {
+  color-scheme: light;
+}
+
+html.dark select,
+[data-theme='dark'] select {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: var(--surface-sheets);
+  color: var(--text-primary);
+}
+
 /* Step 3 Section 5: Paragraph Block Spacing & First-Line Indent */
 .scriv-prose-editor .cm-editor {
   background: transparent;
