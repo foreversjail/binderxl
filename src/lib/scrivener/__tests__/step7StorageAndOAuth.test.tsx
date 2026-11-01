@@ -1026,10 +1026,16 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       // Dynamically import scripts/patch-android-manifest.mjs and test idempotency
       const patcherModulePath =
         '../../../../scripts/patch-android-manifest.mjs';
-      const { patchAndroidManifestContent } = (await import(
+      const {
+        patchAndroidManifestContent,
+        patchMainActivityContent,
+        patchProguardRulesContent,
+      } = (await import(
         patcherModulePath
       )) as {
         patchAndroidManifestContent: (xml: string) => string;
+        patchMainActivityContent: (kt: string) => string;
+        patchProguardRulesContent: (rules: string) => string;
       };
 
       const sampleTauriManifest = `<?xml version="1.0" encoding="utf-8"?>
@@ -1064,6 +1070,98 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       // Running a second time must be 100% idempotent
       const patchedTwice = patchAndroidManifestContent(patchedOnce);
       expect(patchedTwice).toBe(patchedOnce);
+
+      // MainActivity.kt edge-to-edge WindowInsets (status bar + Galaxy 3-button nav bar + IME)
+      const sampleTauriMainActivity = `package com.scrivener.ulysses.editor
+
+import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
+
+class MainActivity : TauriActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+  }
+}
+`;
+      const activityOnce = patchMainActivityContent(sampleTauriMainActivity);
+      expect(activityOnce).toContain('package com.scrivener.ulysses.editor');
+      expect(activityOnce).toContain(
+        'WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()'
+      );
+      expect(activityOnce).toContain('WindowInsetsCompat.Type.ime()');
+      expect(activityOnce).toContain('max(bars.bottom, ime.bottom)');
+      expect(activityOnce).toContain('WindowInsetsCompat.CONSUMED');
+      expect(activityOnce).toContain('isAppearanceLightStatusBars = !isDarkTheme');
+      expect(activityOnce).toContain(
+        'isAppearanceLightNavigationBars = !isDarkTheme'
+      );
+      expect(activityOnce).toContain(
+        'webView.addJavascriptInterface(SystemBarBridge(), "__SCRIV_ANDROID_UI__")'
+      );
+      expect(patchMainActivityContent(activityOnce)).toBe(activityOnce);
+
+      // ProGuard rules keep @JavascriptInterface methods under R8 release optimization
+      const proguardOnce = patchProguardRulesContent('# Default rules\n');
+      expect(proguardOnce).toContain('@android.webkit.JavascriptInterface <methods>;');
+      expect(patchProguardRulesContent(proguardOnce)).toBe(proguardOnce);
+    });
+
+    it('synchronizes Android native system bar surface & icon contrast with active theme and mobile pane', async () => {
+      const calls: Array<{ colorHex: string; isDarkTheme: boolean }> = [];
+      window.__SCRIV_ANDROID_UI__ = {
+        setSystemBarStyle: (colorHex, isDarkTheme) => {
+          calls.push({ colorHex, isDarkTheme });
+        },
+      };
+
+      const { derivePaneSurfaces, syncMobilePaneSystemBars } = await import(
+        '../../../utils/themeCssVars'
+      );
+      const expectedLightLibrary =
+        derivePaneSurfaces('#FBFBF9').librarySurface;
+
+      syncMobilePaneSystemBars(
+        {
+          fontId: 'pretendard',
+          fontSize: 17,
+          lineHeight: 1.85,
+          paragraphSpacing: 14,
+          textIndent: 0,
+          editorPaddingX: 48,
+          backgroundColor: '#FBFBF9',
+          textColor: '#1D1E20',
+          accentColor: '#6DBBCA',
+        },
+        'library',
+        true
+      );
+      expect(calls[calls.length - 1]).toEqual({
+        colorHex: expectedLightLibrary,
+        isDarkTheme: false,
+      });
+
+      syncMobilePaneSystemBars(
+        {
+          fontId: 'pretendard',
+          fontSize: 17,
+          lineHeight: 1.85,
+          paragraphSpacing: 14,
+          textIndent: 0,
+          editorPaddingX: 48,
+          backgroundColor: '#1B1C1F',
+          textColor: '#E5E7EB',
+          accentColor: '#6E9CA6',
+        },
+        'editor',
+        true
+      );
+      expect(calls[calls.length - 1]).toEqual({
+        colorHex: '#1B1C1F',
+        isDarkTheme: true,
+      });
+
+      delete window.__SCRIV_ANDROID_UI__;
     });
   });
 });

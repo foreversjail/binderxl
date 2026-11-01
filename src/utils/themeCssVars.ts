@@ -1,5 +1,19 @@
-import { CustomFontMeta, TypographyThemeConfig } from '../types/scrivener';
+import {
+  CustomFontMeta,
+  MobilePane,
+  TypographyThemeConfig,
+} from '../types/scrivener';
 import { resolveFontFamilyCss } from '../lib/fonts';
+
+interface AndroidSystemBarBridge {
+  setSystemBarStyle?: (colorHex: string, isDarkTheme: boolean) => void;
+}
+
+declare global {
+  interface Window {
+    __SCRIV_ANDROID_UI__?: AndroidSystemBarBridge;
+  }
+}
 
 export function normalizeHexColor(input: string, fallback = '#000000'): string {
   const trimmed = input.trim();
@@ -57,6 +71,85 @@ export function isDarkHexColor(hex: string): boolean {
   return luminance < 0.46;
 }
 
+export function derivePaneSurfaces(backgroundColor: string): {
+  editorSurface: string;
+  sheetsSurface: string;
+  librarySurface: string;
+  dark: boolean;
+} {
+  const bgHex = normalizeHexColor(backgroundColor, '#FBFBF9');
+  const dark = isDarkHexColor(bgHex);
+  const bgRgb = hexToRgb(bgHex);
+  const shadeTarget = { r: 0, g: 0, b: 0 };
+
+  const sheetsSurface = dark
+    ? mixRgb(bgRgb, shadeTarget, 0.16)
+    : mixRgb(bgRgb, shadeTarget, 0.022);
+  const librarySurface = dark
+    ? mixRgb(bgRgb, shadeTarget, 0.3)
+    : mixRgb(bgRgb, shadeTarget, 0.048);
+
+  return {
+    editorSurface: bgHex,
+    sheetsSurface,
+    librarySurface,
+    dark,
+  };
+}
+
+/**
+ * Synchronizes Android native status/navigation bar background color & icon contrast
+ * (`MainActivity.SystemBarBridge`) as well as browser `<meta name="theme-color">`.
+ */
+export function syncAndroidSystemBars(
+  surfaceHex: string,
+  isDarkTheme: boolean
+): void {
+  const normalized = normalizeHexColor(
+    surfaceHex,
+    isDarkTheme ? '#1B1C1F' : '#FBFBF9'
+  );
+
+  if (typeof document !== 'undefined' && document.head) {
+    let meta = document.head.querySelector<HTMLMetaElement>(
+      'meta[name="theme-color"]'
+    );
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      document.head.appendChild(meta);
+    }
+    meta.content = normalized;
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.__SCRIV_ANDROID_UI__?.setSystemBarStyle?.(normalized, isDarkTheme);
+    } catch {
+      // Ignore bridge errors in non-Android environments
+    }
+  }
+}
+
+export function syncMobilePaneSystemBars(
+  config: TypographyThemeConfig,
+  activeMobilePane: MobilePane,
+  isMobile: boolean
+): void {
+  const { editorSurface, sheetsSurface, librarySurface, dark } =
+    derivePaneSurfaces(config.backgroundColor);
+
+  const targetSurface = !isMobile
+    ? editorSurface
+    : activeMobilePane === 'library'
+      ? librarySurface
+      : activeMobilePane === 'sheets'
+        ? sheetsSurface
+        : editorSurface;
+
+  syncAndroidSystemBars(targetSurface, dark);
+}
+
 /**
  * Applies all Step 3 Theme & Typography CSS Custom Properties to `document.documentElement`
  * so the Editor and Ulysses 3-pane chrome update in real time.
@@ -68,26 +161,15 @@ export function applyThemeCssVariables(
   if (typeof document === 'undefined') return;
 
   const root = document.documentElement;
-  const bgHex = normalizeHexColor(config.backgroundColor, '#FBFBF9');
+  const { editorSurface: bgHex, sheetsSurface, librarySurface, dark } =
+    derivePaneSurfaces(config.backgroundColor);
   const textHex = normalizeHexColor(config.textColor, '#1D1E20');
   const accentHex = normalizeHexColor(config.accentColor, '#6DBBCA');
   const fontFamilyCss = resolveFontFamilyCss(config.fontId, customFonts);
 
-  const dark = isDarkHexColor(bgHex);
   const bgRgb = hexToRgb(bgHex);
   const textRgb = hexToRgb(textHex);
   const accentRgb = hexToRgb(accentHex);
-
-  // Derive subtle tonal steps for Pane 1 (Library) & Pane 2 (Sheet List) from Editor background
-  const shadeTarget = dark
-    ? { r: 0, g: 0, b: 0 }
-    : { r: 0, g: 0, b: 0 };
-  const sheetsSurface = dark
-    ? mixRgb(bgRgb, shadeTarget, 0.16)
-    : mixRgb(bgRgb, shadeTarget, 0.022);
-  const librarySurface = dark
-    ? mixRgb(bgRgb, shadeTarget, 0.3)
-    : mixRgb(bgRgb, shadeTarget, 0.048);
 
   const secondaryText = mixRgb(textRgb, bgRgb, 0.34);
   const mutedText = mixRgb(textRgb, bgRgb, 0.54);
@@ -129,4 +211,6 @@ export function applyThemeCssVariables(
     root.setAttribute('data-theme', 'light');
     root.style.colorScheme = 'light';
   }
+
+  syncAndroidSystemBars(bgHex, dark);
 }

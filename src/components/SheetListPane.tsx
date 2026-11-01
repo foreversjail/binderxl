@@ -206,7 +206,7 @@ export const SheetListPane: React.FC = () => {
   return (
     <section className="flex h-full w-full flex-col bg-[var(--surface-sheets)] text-[var(--text-primary)]">
       {/* Top Folder Header */}
-      <div className="px-4 pb-2 pt-4">
+      <div className="shrink-0 px-4 pb-2 pt-3.5 md:pt-4">
         <div className="flex items-center gap-1">
           {/* Mobile Back to Pane 1 (Library) button */}
           <button
@@ -283,7 +283,7 @@ export const SheetListPane: React.FC = () => {
       </div>
 
       {/* Sheet & Subfolder List */}
-      <div className="flex-1 overflow-y-auto px-2.5 pb-6 pt-2">
+      <div className="flex-1 overflow-y-auto px-2.5 pb-8 pt-2">
         {items.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-6 text-center">
             <p className="text-sm font-medium text-[var(--text-secondary)]">

@@ -979,7 +979,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         sectionTitle: 'Language (언어)',
         selectAria: 'Select app display language',
         description: (resolvedLabel) =>
-          `Current display language: ${resolvedLabel} (Defaults to Korean on Korean systems, and English on all other systems)`,
+          `Current display language: ${resolvedLabel}`,
         options: {
           ko: '한국어 (Korean)',
           koDesc: '앱 인터페이스를 한국어로 표시합니다',

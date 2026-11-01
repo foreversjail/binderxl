@@ -49,11 +49,19 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
 
   return (
     <div
+      style={{
+        paddingTop: 'var(--safe-area-top)',
+        paddingLeft: 'var(--safe-area-left)',
+        paddingRight: 'var(--safe-area-right)',
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 backdrop-blur-[1px] sm:items-center"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-t-2xl bg-[var(--surface-editor)] p-3 shadow-2xl sm:rounded-2xl"
+        style={{
+          paddingBottom: 'max(0.75rem, calc(var(--safe-area-bottom) + 0.5rem))',
+        }}
+        className="w-full max-w-sm rounded-t-2xl bg-[var(--surface-editor)] p-3 shadow-2xl sm:rounded-2xl sm:!pb-3"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-3 py-2">
@@ -194,6 +202,12 @@ export const TextPromptDialog: React.FC<TextPromptDialogProps> = ({
 
   return (
     <div
+      style={{
+        paddingTop: 'max(1rem, var(--safe-area-top))',
+        paddingBottom: 'max(1rem, var(--safe-area-bottom))',
+        paddingLeft: 'max(1rem, var(--safe-area-left))',
+        paddingRight: 'max(1rem, var(--safe-area-right))',
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
       onClick={onClose}
     >

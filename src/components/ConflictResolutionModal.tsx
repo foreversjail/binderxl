@@ -51,9 +51,19 @@ export const ConflictResolutionModal: React.FC = () => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="conflict-modal-title"
+      style={{
+        paddingTop: 'max(0.75rem, var(--safe-area-top))',
+        paddingLeft: 'var(--safe-area-left)',
+        paddingRight: 'var(--safe-area-right)',
+      }}
       className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center sm:p-4"
     >
-      <div className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-[var(--divider)] bg-[var(--surface-editor)] shadow-2xl sm:rounded-2xl">
+      <div
+        style={{
+          paddingBottom: 'var(--safe-area-bottom)',
+        }}
+        className="flex max-h-[calc(var(--app-height,100dvh)-1rem)] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-[var(--divider)] bg-[var(--surface-editor)] shadow-2xl sm:max-h-[92vh] sm:rounded-2xl sm:!pb-0"
+      >
         {/* Alert Header */}
         <div className="border-b border-[var(--divider)] bg-amber-500/[0.08] px-6 py-4">
           <div className="flex items-center gap-3">

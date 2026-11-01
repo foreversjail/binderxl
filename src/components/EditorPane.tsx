@@ -414,7 +414,7 @@ export const EditorPane: React.FC = () => {
     >
       {/* Minimal Top Header (Fades out smoothly on typing in Distraction-free Mode) */}
       <header
-        className={`z-20 flex h-14 shrink-0 items-center justify-between px-3 transition-all duration-500 ease-out sm:px-5 ${
+        className={`z-20 flex min-h-[56px] shrink-0 items-center justify-between px-3 pt-1 transition-all duration-500 ease-out sm:h-14 sm:px-5 sm:pt-0 ${
           isDistractionFree
             ? 'pointer-events-none -translate-y-2 opacity-0'
             : 'translate-y-0 opacity-100'
@@ -828,7 +828,7 @@ export const EditorPane: React.FC = () => {
 
       {/* Bottom-Right Minimal Translucent Real-Time Counter Badge (direction/4.md Section 2) */}
       {activeSheet && activeDoc && (
-        <div className="pointer-events-none absolute bottom-2 right-3 z-20 sm:bottom-3 sm:right-5">
+        <div className="pointer-events-none absolute bottom-3 right-3 z-20 sm:bottom-3 sm:right-5">
           <button
             type="button"
             onClick={cycleCounterMode}

@@ -645,6 +645,11 @@ export const SettingsModal: React.FC = () => {
 
   return (
     <div
+      style={{
+        paddingTop: 'max(0.75rem, var(--safe-area-top))',
+        paddingLeft: 'var(--safe-area-left)',
+        paddingRight: 'var(--safe-area-right)',
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4"
       onClick={() => setSettingsOpen(false)}
     >
@@ -652,7 +657,10 @@ export const SettingsModal: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-label={t.settings.dialogAria}
-        className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:rounded-2xl"
+        style={{
+          paddingBottom: 'var(--safe-area-bottom)',
+        }}
+        className="flex max-h-[calc(var(--app-height,100dvh)-1rem)] w-full max-w-xl flex-col rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:max-h-[90vh] sm:rounded-2xl sm:!pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header with Quick Language Selector */}

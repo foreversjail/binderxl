@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useScrivStore } from './store/useScrivStore';
 import { useThemeStudioStore } from './store/useThemeStudioStore';
-import { applyThemeCssVariables } from './utils/themeCssVars';
+import {
+  applyThemeCssVariables,
+  syncMobilePaneSystemBars,
+} from './utils/themeCssVars';
 import { useVisualViewport } from './hooks/useVisualViewport';
 import { useSwipeNavigation } from './hooks/useSwipeNavigation';
 import { useAndroidBackNavigation } from './hooks/useAndroidBackNavigation';
@@ -92,8 +95,20 @@ export const App: React.FC = () => {
     applyThemeCssVariables(activeConfig, customFonts);
   }, [activeConfig, customFonts]);
 
+  // Keep Android top status bar & bottom Galaxy navigation bar seamlessly matched to the active mobile pane surface
+  useEffect(() => {
+    syncMobilePaneSystemBars(activeConfig, activeMobilePane, isMobile);
+  }, [activeConfig, activeMobilePane, isMobile]);
+
   const anyModalOpen =
     isSettingsOpen || isProjectExplorerOpen || Boolean(activeConflict);
+
+  const activeMobileSurfaceVar =
+    activeMobilePane === 'library'
+      ? 'var(--surface-library)'
+      : activeMobilePane === 'sheets'
+        ? 'var(--surface-sheets)'
+        : 'var(--surface-editor)';
 
   const { activeIndex, dragOffsetPx, isDragging, swipeHandlers } =
     useSwipeNavigation({
@@ -104,14 +119,22 @@ export const App: React.FC = () => {
 
   return (
     <div
+      data-testid="app-safe-area-shell"
       style={{
         height: `${viewport.height}px`,
+        paddingTop: 'var(--safe-area-top)',
+        paddingBottom: 'var(--safe-area-bottom)',
+        paddingLeft: 'var(--safe-area-left)',
+        paddingRight: 'var(--safe-area-right)',
+        backgroundColor: isMobile
+          ? activeMobileSurfaceVar
+          : 'var(--surface-editor)',
         transform:
           viewport.offsetTop > 0
             ? `translateY(${viewport.offsetTop}px)`
             : undefined,
       }}
-      className="relative w-full overflow-hidden bg-[var(--surface-editor)]"
+      className="relative box-border w-full overflow-hidden transition-colors duration-200"
     >
       {isMobile ? (
         /* Mobile 3-Pane Smooth Sliding Drawer Track (Pane 1 -> Pane 2 -> Pane 3) */

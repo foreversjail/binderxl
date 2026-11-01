@@ -282,7 +282,7 @@ export const LibraryPane: React.FC = () => {
   return (
     <aside className="flex h-full w-full flex-col bg-[var(--surface-library)] text-[var(--text-primary)]">
       {/* Top Active Project Header with Cloud vs Local Icon Badge (Step 7 Section 5) */}
-      <div className="px-3 pb-1.5 pt-4">
+      <div className="shrink-0 px-3 pb-1.5 pt-3.5 md:pt-4">
         <button
           type="button"
           onClick={() => setProjectExplorerOpen(true)}
@@ -492,7 +492,7 @@ export const LibraryPane: React.FC = () => {
       </nav>
 
       {/* Bottom Bar: Add Root Folder + Settings */}
-      <div className="flex items-center justify-between border-t border-[var(--divider)] px-3 py-2">
+      <div className="flex shrink-0 items-center justify-between border-t border-[var(--divider)] px-3 py-2.5 md:py-2">
         <button
           type="button"
           onClick={() => setIsNewRootOpen(true)}

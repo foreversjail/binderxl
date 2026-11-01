@@ -95,16 +95,149 @@ export function patchAndroidManifestContent(xml) {
   return out;
 }
 
+/**
+ * Patches Tauri v2's generated `MainActivity.kt` idempotently so Android 15 (targetSdk 35)
+ * edge-to-edge mode and Samsung Galaxy 3-button / gesture navigation bars never overlap the WebView:
+ * - Applies exact `WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()`
+ *   top/left/right padding and `max(bars.bottom, ime.bottom)` bottom padding to `android.R.id.content`.
+ * - Consumes system bar insets so WebView never double-applies safe-area offsets, while resizing cleanly
+ *   when the Android virtual keyboard (`ime`) opens.
+ * - Exposes `__SCRIV_ANDROID_UI__.setSystemBarStyle(colorHex, isDarkTheme)` so status/navigation bar
+ *   surfaces and icon contrast (`isAppearanceLightStatusBars` / `isAppearanceLightNavigationBars`)
+ *   stay synchronized with ScrivApp's active theme & mobile pane.
+ */
+export function patchMainActivityContent(kotlinSource) {
+  const pkgMatch = kotlinSource.match(/^\s*package\s+[^\r\n]+/m);
+  const packageDecl = pkgMatch
+    ? pkgMatch[0].trim()
+    : 'package com.scrivener.ulysses.editor';
+
+  return `${packageDecl}
+
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.Bundle
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.activity.enableEdgeToEdge
+import androidx.annotation.Keep
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import kotlin.math.max
+
+class MainActivity : TauriActivity() {
+  private fun applySystemBarStyle(colorHex: String, isDarkTheme: Boolean) {
+    val parsedColor = try {
+      Color.parseColor(colorHex)
+    } catch (_: IllegalArgumentException) {
+      Color.parseColor(if (isDarkTheme) "#1B1C1F" else "#FBFBF9")
+    }
+    window.decorView.setBackgroundColor(parsedColor)
+    findViewById<View>(android.R.id.content)?.setBackgroundColor(parsedColor)
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+      isAppearanceLightStatusBars = !isDarkTheme
+      isAppearanceLightNavigationBars = !isDarkTheme
+    }
+  }
+
+  @Keep
+  inner class SystemBarBridge {
+    @Keep
+    @JavascriptInterface
+    fun setSystemBarStyle(colorHex: String, isDarkTheme: Boolean) {
+      runOnUiThread {
+        try {
+          applySystemBarStyle(colorHex, isDarkTheme)
+        } catch (_: Throwable) {
+          // Ignore lifecycle race during teardown
+        }
+      }
+    }
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+
+    val isNightMode =
+      (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    applySystemBarStyle(if (isNightMode) "#1B1C1F" else "#FBFBF9", isNightMode)
+
+    val rootView: View = findViewById(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, windowInsets ->
+      val bars = windowInsets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
+      val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+      view.setPadding(
+        bars.left,
+        bars.top,
+        bars.right,
+        max(bars.bottom, ime.bottom)
+      )
+      WindowInsetsCompat.CONSUMED
+    }
+    ViewCompat.requestApplyInsets(rootView)
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    webView.addJavascriptInterface(SystemBarBridge(), "__SCRIV_ANDROID_UI__")
+  }
+}
+`;
+}
+
+/**
+ * Ensures R8 release minification preserves `@JavascriptInterface` bridge methods.
+ */
+export function patchProguardRulesContent(rulesSource) {
+  const marker = '# SCRIVAPP_JS_BRIDGE_KEEP';
+  if (rulesSource.includes(marker)) {
+    return rulesSource;
+  }
+  const trimmed = rulesSource.trimEnd();
+  const prefix = trimmed.length > 0 ? `${trimmed}\n\n` : '';
+  return `${prefix}${marker}
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+`;
+}
+
+/**
+ * Recursively locates `MainActivity.kt` under `src-tauri/gen/android/app/src/main`.
+ */
+export function findMainActivityKt(dirPath) {
+  if (!fs.existsSync(dirPath)) return null;
+  const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isFile() && entry.name === 'MainActivity.kt') {
+      return fullPath;
+    }
+    if (entry.isDirectory()) {
+      const nested = findMainActivityKt(fullPath);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
 const isDirectRun =
   process.argv[1] &&
   path.resolve(process.argv[1]) ===
     path.resolve(fileURLToPath(import.meta.url));
 
 if (isDirectRun) {
-  const manifestPath = path.resolve(
+  const androidAppDir = path.resolve(
     process.cwd(),
-    'src-tauri/gen/android/app/src/main/AndroidManifest.xml'
+    'src-tauri/gen/android/app'
   );
+  const manifestPath = path.join(androidAppDir, 'src/main/AndroidManifest.xml');
 
   if (!fs.existsSync(manifestPath)) {
     console.error(
@@ -113,10 +246,31 @@ if (isDirectRun) {
     process.exit(1);
   }
 
-  const before = fs.readFileSync(manifestPath, 'utf-8');
-  const after = patchAndroidManifestContent(before);
-  fs.writeFileSync(manifestPath, after, 'utf-8');
+  const beforeManifest = fs.readFileSync(manifestPath, 'utf-8');
+  const afterManifest = patchAndroidManifestContent(beforeManifest);
+  fs.writeFileSync(manifestPath, afterManifest, 'utf-8');
+
+  const mainActivityPath = findMainActivityKt(
+    path.join(androidAppDir, 'src/main')
+  );
+  if (!mainActivityPath) {
+    console.error(
+      `[patch-android-manifest] MainActivity.kt 파일을 찾지 못했습니다: ${path.join(androidAppDir, 'src/main')}`
+    );
+    process.exit(1);
+  }
+  const beforeActivity = fs.readFileSync(mainActivityPath, 'utf-8');
+  const afterActivity = patchMainActivityContent(beforeActivity);
+  fs.writeFileSync(mainActivityPath, afterActivity, 'utf-8');
+
+  const proguardPath = path.join(androidAppDir, 'proguard-rules.pro');
+  const beforeProguard = fs.existsSync(proguardPath)
+    ? fs.readFileSync(proguardPath, 'utf-8')
+    : '';
+  const afterProguard = patchProguardRulesContent(beforeProguard);
+  fs.writeFileSync(proguardPath, afterProguard, 'utf-8');
+
   console.log(
-    '[patch-android-manifest] AndroidManifest.xml 권한, 브라우저 <queries>, scrivulysses:// 딥링크 패치 완료!'
+    `[patch-android-manifest] AndroidManifest.xml, MainActivity.kt (${path.relative(process.cwd(), mainActivityPath)}), proguard-rules.pro 시스템 바/인셋 패치 완료!`
   );
 }

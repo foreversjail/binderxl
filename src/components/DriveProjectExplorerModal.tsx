@@ -340,6 +340,11 @@ export const DriveProjectExplorerModal: React.FC = () => {
 
   return (
     <div
+      style={{
+        paddingTop: 'max(0.75rem, var(--safe-area-top))',
+        paddingLeft: 'var(--safe-area-left)',
+        paddingRight: 'var(--safe-area-right)',
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={() => setOpen(false)}
     >
@@ -347,7 +352,10 @@ export const DriveProjectExplorerModal: React.FC = () => {
         role="dialog"
         aria-modal="true"
         aria-label={t.explorer.dialogAria}
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:rounded-2xl"
+        style={{
+          paddingBottom: 'var(--safe-area-bottom)',
+        }}
+        className="flex max-h-[calc(var(--app-height,100dvh)-1rem)] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:max-h-[90vh] sm:rounded-2xl sm:!pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
