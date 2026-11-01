@@ -18,6 +18,7 @@ import {
 import { EMPTY_PROJECT_NAME } from '../data/mockScrivenerProject';
 import { useLongPress } from '../hooks/useLongPress';
 import { useI18n } from '../lib/i18n';
+import { DisallowedNonLocalUriError } from '../lib/storage';
 import { useScrivStore } from '../store/useScrivStore';
 import { BinderItem } from '../types/scrivener';
 import {
@@ -257,14 +258,21 @@ export const LibraryPane: React.FC = () => {
   const { canMoveUp, canMoveDown } = getMoveCapabilities(menuTarget);
   const isOnlineConnected = driveStatus.connected && driveStatus.isOnline;
 
+  const formatLocalOpenError = (err: unknown, fallback: string): string => {
+    if (err instanceof DisallowedNonLocalUriError) {
+      return err.reason === 'google-drive'
+        ? t.explorer.blockedGoogleDriveInLocalError
+        : t.explorer.blockedExternalCloudInLocalError;
+    }
+    return err instanceof Error ? err.message : fallback;
+  };
+
   const handleOpenLocalFolder = async () => {
     setLocalError(null);
     try {
       await pickAndOpenLocalFolder();
     } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : t.library.openLocalFailed
-      );
+      setLocalError(formatLocalOpenError(err, t.library.openLocalFailed));
     }
   };
 
@@ -273,9 +281,7 @@ export const LibraryPane: React.FC = () => {
     try {
       await openLocalFolderByPath(path);
     } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : t.library.reopenRecentFailed
-      );
+      setLocalError(formatLocalOpenError(err, t.library.reopenRecentFailed));
     }
   };
 

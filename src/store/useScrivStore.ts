@@ -77,10 +77,13 @@ import {
   syncDirtyItemsToDrive,
 } from '../lib/drive';
 import {
+  classifyAndroidSafUriOrigin,
+  DisallowedNonLocalUriError,
   GoogleDriveStorageProvider,
   loadRecentLocalProjects,
   LocalFileSystemStorageProvider,
   openLocalScrivProjectBundle,
+  purgeDisallowedPersistedSafRoots,
   recordRecentLocalProject,
   removeRecentLocalProject,
   StorageProvider,
@@ -623,6 +626,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       clearGoogleAuthSession();
     }
     const savedAuth = rawSavedAuth?.mode === 'oauth' ? rawSavedAuth : null;
+    const purgedSafRoots = purgeDisallowedPersistedSafRoots();
     const recents = loadRecentLocalProjects();
     const isOnline =
       typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
@@ -648,7 +652,26 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       await clearCachedProject('project:demo-proj-voyage');
       await clearCachedProject('project:demo-proj-starlight');
     }
-    const validCachedProject = isLegacyDemoProject ? undefined : cachedProject;
+    const cachedLocalRoot =
+      cachedProject?.storageKind === 'local'
+        ? cachedProject.localProjectRoot ?? null
+        : null;
+    const cachedLocalOrigin = cachedLocalRoot
+      ? classifyAndroidSafUriOrigin(cachedLocalRoot)
+      : 'non-saf';
+    const isDisallowedCachedCloudLocal = Boolean(
+      cachedLocalRoot &&
+        (purgedSafRoots.includes(cachedLocalRoot) ||
+          cachedLocalOrigin === 'google-drive' ||
+          cachedLocalOrigin === 'external-cloud')
+    );
+    if (isDisallowedCachedCloudLocal && cachedLocalRoot) {
+      await clearCachedProject(`local:${cachedLocalRoot}`);
+    }
+    const validCachedProject =
+      isLegacyDemoProject || isDisallowedCachedCloudLocal
+        ? undefined
+        : cachedProject;
 
     let hydratedState: Partial<ScrivStoreState> = {};
 
@@ -1249,7 +1272,15 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     await pendingLocalIoChain;
     pendingLocalDeletedUuids.clear();
     const provider = resolveLocalStorageProvider();
-    const loaded = await openLocalScrivProjectBundle(provider, projectRoot);
+    let loaded: Awaited<ReturnType<typeof openLocalScrivProjectBundle>>;
+    try {
+      loaded = await openLocalScrivProjectBundle(provider, projectRoot);
+    } catch (err) {
+      if (err instanceof DisallowedNonLocalUriError) {
+        set({ recentLocalProjects: loadRecentLocalProjects() });
+      }
+      throw err;
+    }
     const updatedRecents = recordRecentLocalProject({
       path: loaded.projectRoot,
       name: loaded.projectName,

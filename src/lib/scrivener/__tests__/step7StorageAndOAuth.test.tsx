@@ -6,6 +6,7 @@ import type {
   EntryMetadata,
   EntryMetadataWithUri,
   FsUri,
+  OpenDirPickerOptions,
 } from 'tauri-plugin-android-fs-api';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DriveProjectExplorerModal } from '../../../components/DriveProjectExplorerModal';
@@ -30,14 +31,19 @@ import {
   stopSilentTokenRefresh,
 } from '../../drive';
 import {
+  ANDROID_LOCAL_DIR_PICKER_OPTIONS,
+  ANDROID_SAF_ROOTS_STORAGE_KEY,
   AndroidSafApiAdapter,
+  classifyAndroidSafUriOrigin,
   clearRecentLocalProjects,
+  DisallowedNonLocalUriError,
   GoogleDriveStorageProvider,
   InMemoryLocalFsBackend,
   loadPersistedSafRoots,
   loadRecentLocalProjects,
   LocalFileSystemStorageProvider,
   normalizePickedAndroidPath,
+  recordRecentLocalProject,
   TauriPluginFsBackend,
 } from '../../storage';
 import { clearAllOfflineCachesFromDb } from '../../db';
@@ -68,6 +74,7 @@ function createMockAndroidSafAdapter() {
 
   const nodes = new Map<string, SafNode>();
   let nextPickedTreeUri: FsUri | null = null;
+  let lastPickerOptions: OpenDirPickerOptions | undefined;
   const persistedUris = new Set<string>();
   let seq = 1;
 
@@ -127,7 +134,10 @@ function createMockAndroidSafAdapter() {
 
   const adapter: AndroidSafApiAdapter = {
     isAndroid: () => true,
-    showOpenDirPicker: async () => nextPickedTreeUri,
+    showOpenDirPicker: async (options) => {
+      lastPickerOptions = options;
+      return nextPickedTreeUri;
+    },
     persistPickerUriPermission: async (uri) => {
       persistedUris.add(uri.uri);
     },
@@ -269,6 +279,7 @@ function createMockAndroidSafAdapter() {
   return {
     adapter,
     persistedUris,
+    getLastPickerOptions: () => lastPickerOptions,
     setNextPickedTree: (uri: FsUri | null) => {
       nextPickedTreeUri = uri;
     },
@@ -448,6 +459,13 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       // 1) Pick existing .scriv folder on Android SAF -> returns virtual `saf:///Documents/MobileNovel.scriv`
       const opened = await useScrivStore.getState().pickAndOpenLocalFolder();
       expect(opened).toBe(true);
+      expect(mockSaf.getLastPickerOptions()).toEqual(
+        ANDROID_LOCAL_DIR_PICKER_OPTIONS
+      );
+      expect(mockSaf.getLastPickerOptions()).toEqual({
+        localOnly: true,
+        initialLocation: { type: 'VolumeTop' },
+      });
       expect(useScrivStore.getState().storageKind).toBe('local');
       expect(useScrivStore.getState().localProjectRoot).toBe(
         'saf:///Documents/MobileNovel.scriv'
@@ -506,6 +524,121 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
           'saf:///Download/BrandNewStory.scriv/BrandNewStory.scrivx'
         )
       ).toBe(true);
+    });
+
+    it('enforces internal-storage localOnly picker options, blocks Google Drive / external cloud SAF URIs at the source, and purges stale cloud SAF roots', async () => {
+      expect(
+        classifyAndroidSafUriOrigin(
+          'content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FBook.scriv'
+        )
+      ).toBe('local');
+      expect(
+        classifyAndroidSafUriOrigin(
+          'content://com.android.providers.downloads.documents/tree/raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2FBook.scriv'
+        )
+      ).toBe('local');
+      expect(
+        classifyAndroidSafUriOrigin(
+          'content://com.google.android.apps.docs.storage/tree/acc%3D1%3Bdoc%3Dfolder123'
+        )
+      ).toBe('google-drive');
+      expect(
+        classifyAndroidSafUriOrigin(
+          'content://com.google.android.apps.docs.storage.legacy/tree/acc%3D1%3Bdoc%3Dfolder123'
+        )
+      ).toBe('google-drive');
+      expect(
+        classifyAndroidSafUriOrigin(
+          'content://com.microsoft.skydrive.content.StorageAccessProvider/tree/root'
+        )
+      ).toBe('external-cloud');
+
+      const mockSaf = createMockAndroidSafAdapter();
+      const safBackend = new TauriPluginFsBackend(mockSaf.adapter);
+      const safProvider = new LocalFileSystemStorageProvider(safBackend);
+      setCustomLocalStorageProviderForTesting(safProvider);
+
+      // 1) OEM picker ignores `localOnly: true` and returns a Google Drive virtual tree URI -> rejected immediately!
+      const googleDriveSafUri: FsUri = {
+        uri: 'content://com.google.android.apps.docs.storage/tree/acc%3D1%3Bdoc%3DscrivFolderId/document/acc%3D1%3Bdoc%3DscrivFolderId',
+        documentTopTreeUri:
+          'content://com.google.android.apps.docs.storage/tree/acc%3D1%3Bdoc%3DscrivFolderId',
+      };
+      mockSaf.setNextPickedTree(googleDriveSafUri);
+
+      await expect(
+        useScrivStore.getState().pickAndOpenLocalFolder()
+      ).rejects.toBeInstanceOf(DisallowedNonLocalUriError);
+      expect(mockSaf.getLastPickerOptions()).toEqual({
+        localOnly: true,
+        initialLocation: { type: 'VolumeTop' },
+      });
+      expect(mockSaf.persistedUris.has(googleDriveSafUri.uri)).toBe(false);
+      expect(Object.keys(loadPersistedSafRoots())).toHaveLength(0);
+
+      // 2) External cloud provider (OneDrive) is also rejected
+      const oneDriveSafUri: FsUri = {
+        uri: 'content://com.microsoft.skydrive.content.StorageAccessProvider/tree/skyFolder1',
+        documentTopTreeUri:
+          'content://com.microsoft.skydrive.content.StorageAccessProvider/tree/skyFolder1',
+      };
+      mockSaf.setNextPickedTree(oneDriveSafUri);
+      await expect(
+        useScrivStore.getState().pickAndOpenLocalFolder()
+      ).rejects.toMatchObject({
+        name: 'DisallowedNonLocalUriError',
+        reason: 'external-cloud',
+      });
+      expect(mockSaf.persistedUris.has(oneDriveSafUri.uri)).toBe(false);
+
+      // 3) Previously persisted Google Drive SAF root in localStorage + recentLocalProjects is blocked & purged
+      window.localStorage.setItem(
+        ANDROID_SAF_ROOTS_STORAGE_KEY,
+        JSON.stringify({
+          'saf:///CloudGhost.scriv': googleDriveSafUri,
+        })
+      );
+      recordRecentLocalProject({
+        path: 'saf:///CloudGhost.scriv',
+        name: 'CloudGhost.scriv',
+        scrivxFileName: 'CloudGhost.scrivx',
+      });
+      expect(loadRecentLocalProjects()).toHaveLength(1);
+
+      await expect(
+        useScrivStore.getState().openLocalFolderByPath('saf:///CloudGhost.scriv')
+      ).rejects.toMatchObject({
+        name: 'DisallowedNonLocalUriError',
+        reason: 'google-drive',
+      });
+      expect(loadPersistedSafRoots()['saf:///CloudGhost.scriv']).toBeUndefined();
+      expect(loadRecentLocalProjects()).toHaveLength(0);
+
+      // 4) UI Modal surfaces localized Google Drive block guidance when user tries to pick Google Drive in Local Mode
+      mockSaf.setNextPickedTree(googleDriveSafUri);
+      useScrivStore.setState({ isProjectExplorerOpen: true });
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(<DriveProjectExplorerModal />);
+      });
+
+      const pickLocalBtn = Array.from(container.querySelectorAll('button')).find(
+        (btn) => btn.textContent?.includes('기기에서 .scriv 폴더 열기')
+      );
+      expect(pickLocalBtn).toBeTruthy();
+      await act(async () => {
+        pickLocalBtn!.click();
+      });
+      expect(container.textContent).toContain(
+        'Google Drive 앱 경로는 로컬 저장소 열기에서 사용할 수 없습니다'
+      );
+
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
     });
 
     it('implements listProjects, readScrivx, writeScrivx, readDoc, writeDoc, and deleteDoc on GoogleDriveStorageProvider', async () => {

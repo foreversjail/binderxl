@@ -2,20 +2,127 @@ import type {
   EntryMetadata,
   EntryMetadataWithUri,
   FsUri,
+  OpenDirPickerOptions,
 } from 'tauri-plugin-android-fs-api';
 import {
   EMPTY_SCRIVX_XML,
   RawScrivenerDocFiles,
 } from '../../data/mockScrivenerProject';
-import { BinderItem, DocumentData } from '../../types/scrivener';
+import {
+  AppLocale,
+  BinderItem,
+  detectDeviceLocale,
+  DocumentData,
+} from '../../types/scrivener';
 import { formatBackupTimestamp } from '../drive/googleDriveApi';
+import { MESSAGES } from '../i18n/messages';
 import { decodeRtfToPlainText, parseScrivx } from '../scrivener';
-import { loadRecentLocalProjects } from './recentLocalProjects';
+import {
+  loadRecentLocalProjects,
+  removeRecentLocalProject,
+} from './recentLocalProjects';
 import { StorageProjectSummary, StorageProvider } from './types';
 
 const MAX_LOCAL_SCRIVX_BACKUPS = 5;
+const LOCAL_DOC_READ_CONCURRENCY = 8;
 export const ANDROID_SAF_ROOTS_STORAGE_KEY = 'scrivapp-android-saf-roots-v1';
 export const ANDROID_SAF_SCHEME = 'saf:///';
+
+/**
+ * Forces Android's native SAF directory picker (`DocumentsUI`) to:
+ * 1) Show on-device local storage only (`Intent.EXTRA_LOCAL_ONLY = true`), hiding Google Drive / cloud apps.
+ * 2) Always open directly at the primary internal storage root (`VolumeTop`) instead of a last-used cloud provider.
+ */
+export const ANDROID_LOCAL_DIR_PICKER_OPTIONS: OpenDirPickerOptions = {
+  localOnly: true,
+  initialLocation: {
+    type: 'VolumeTop',
+  },
+};
+
+/**
+ * Whitelist of genuine on-device Android SAF `DocumentsProvider` authorities
+ * (Internal Shared Storage, physical SD/USB volumes, and system Downloads storage).
+ */
+export const ALLOWED_LOCAL_ANDROID_SAF_AUTHORITIES = new Set([
+  'com.android.externalstorage.documents',
+  'com.android.providers.downloads.documents',
+]);
+
+export type AndroidSafUriOrigin =
+  | 'local'
+  | 'google-drive'
+  | 'external-cloud'
+  | 'non-saf';
+
+export function extractAndroidSafAuthority(rawUri: string): string | null {
+  const match = rawUri.trim().match(/^content:\/\/([^/?#]+)/i);
+  if (!match || !match[1]) return null;
+  try {
+    return decodeURIComponent(match[1]).toLowerCase();
+  } catch {
+    return match[1].toLowerCase();
+  }
+}
+
+export function classifyAndroidSafUriOrigin(
+  rawUri: string
+): AndroidSafUriOrigin {
+  const authority = extractAndroidSafAuthority(rawUri);
+  if (!authority) {
+    return 'non-saf';
+  }
+  if (ALLOWED_LOCAL_ANDROID_SAF_AUTHORITIES.has(authority)) {
+    return 'local';
+  }
+  if (
+    authority.startsWith('com.google.android.apps.docs') ||
+    authority.includes('google.android.apps.docs') ||
+    authority.includes('gdrive')
+  ) {
+    return 'google-drive';
+  }
+  return 'external-cloud';
+}
+
+export class DisallowedNonLocalUriError extends Error {
+  public readonly reason: 'google-drive' | 'external-cloud';
+  public readonly authority: string | null;
+
+  constructor(
+    reason: 'google-drive' | 'external-cloud',
+    authority: string | null = null,
+    locale: AppLocale = detectDeviceLocale()
+  ) {
+    const msg =
+      reason === 'google-drive'
+        ? MESSAGES[locale].explorer.blockedGoogleDriveInLocalError
+        : MESSAGES[locale].explorer.blockedExternalCloudInLocalError;
+    super(msg);
+    this.name = 'DisallowedNonLocalUriError';
+    this.reason = reason;
+    this.authority = authority;
+  }
+}
+
+export function assertAllowedLocalAndroidPathOrUri(
+  rawUriOrPath: string
+): void {
+  const origin = classifyAndroidSafUriOrigin(rawUriOrPath);
+  if (origin === 'google-drive' || origin === 'external-cloud') {
+    throw new DisallowedNonLocalUriError(
+      origin,
+      extractAndroidSafAuthority(rawUriOrPath)
+    );
+  }
+}
+
+export function assertAllowedLocalSafFsUri(fsUri: FsUri): void {
+  assertAllowedLocalAndroidPathOrUri(fsUri.uri);
+  if (fsUri.documentTopTreeUri) {
+    assertAllowedLocalAndroidPathOrUri(fsUri.documentTopTreeUri);
+  }
+}
 
 export interface LocalDirEntry {
   name: string;
@@ -34,7 +141,7 @@ export interface LocalFileStat {
  */
 export interface AndroidSafApiAdapter {
   isAndroid(): boolean;
-  showOpenDirPicker(): Promise<FsUri | null>;
+  showOpenDirPicker(options?: OpenDirPickerOptions): Promise<FsUri | null>;
   persistPickerUriPermission(uri: FsUri): Promise<void>;
   getName(uri: FsUri): Promise<string>;
   getMetadata(uri: FsUri): Promise<EntryMetadata>;
@@ -95,6 +202,7 @@ export function loadPersistedSafRoots(): Record<string, FsUri> {
 }
 
 export function savePersistedSafRoot(virtualRoot: string, uri: FsUri): void {
+  assertAllowedLocalSafFsUri(uri);
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     const current = loadPersistedSafRoots();
@@ -106,6 +214,75 @@ export function savePersistedSafRoot(virtualRoot: string, uri: FsUri): void {
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function deletePersistedSafRoot(virtualRoot: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const current = loadPersistedSafRoots();
+    const normKey = normalizeSafVirtualPath(virtualRoot);
+    let changed = false;
+    for (const key of Object.keys(current)) {
+      if (normalizeSafVirtualPath(key) === normKey) {
+        delete current[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      window.localStorage.setItem(
+        ANDROID_SAF_ROOTS_STORAGE_KEY,
+        JSON.stringify(current)
+      );
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Purges any previously saved non-local (e.g. Google Drive / cloud SAF provider) entries
+ * from `scrivapp-android-saf-roots-v1` and `recentLocalProjects`, returning purged `saf:///...` keys.
+ */
+export function purgeDisallowedPersistedSafRoots(): string[] {
+  const current = loadPersistedSafRoots();
+  const purgedKeys: string[] = [];
+  let changed = false;
+
+  for (const [key, fsUri] of Object.entries(current)) {
+    const uriOrigin = fsUri?.uri
+      ? classifyAndroidSafUriOrigin(fsUri.uri)
+      : 'non-saf';
+    const topOrigin = fsUri?.documentTopTreeUri
+      ? classifyAndroidSafUriOrigin(fsUri.documentTopTreeUri)
+      : 'local';
+    if (
+      uriOrigin === 'google-drive' ||
+      uriOrigin === 'external-cloud' ||
+      topOrigin === 'google-drive' ||
+      topOrigin === 'external-cloud'
+    ) {
+      const normKey = normalizeSafVirtualPath(key);
+      purgedKeys.push(normKey);
+      delete current[key];
+      removeRecentLocalProject(normKey);
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          ANDROID_SAF_ROOTS_STORAGE_KEY,
+          JSON.stringify(current)
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  return purgedKeys;
 }
 
 function extractReadableSubpathFromSafUri(
@@ -258,9 +435,29 @@ interface CachedSafEntry {
 export class TauriPluginFsBackend implements LocalFsBackend {
   private readonly androidSafOverride?: AndroidSafApiAdapter;
   private readonly safEntryCache = new Map<string, CachedSafEntry>();
+  private readonly inflightSafReadDir = new Map<
+    string,
+    Promise<EntryMetadataWithUri[]>
+  >();
 
   constructor(androidSafOverride?: AndroidSafApiAdapter) {
     this.androidSafOverride = androidSafOverride;
+  }
+
+  private readSafDirDeduped(
+    saf: AndroidSafApiAdapter,
+    dirUri: FsUri
+  ): Promise<EntryMetadataWithUri[]> {
+    const cacheKey = dirUri.uri;
+    const existing = this.inflightSafReadDir.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+    const req = saf.readDir(dirUri).finally(() => {
+      this.inflightSafReadDir.delete(cacheKey);
+    });
+    this.inflightSafReadDir.set(cacheKey, req);
+    return req;
   }
 
   private isAndroidRuntime(): boolean {
@@ -317,12 +514,22 @@ export class TauriPluginFsBackend implements LocalFsBackend {
       );
     }
 
+    const registeredUri = roots[bestKey];
+    try {
+      assertAllowedLocalSafFsUri(registeredUri);
+    } catch (err) {
+      deletePersistedSafRoot(bestKey);
+      removeRecentLocalProject(bestKey);
+      this.invalidateSafCachePrefix(bestKey);
+      throw err;
+    }
+
     const relativePath =
       normSafPath === bestKey ? '' : normSafPath.slice(bestKey.length + 1);
 
     return {
       rootKey: bestKey,
-      rootUri: roots[bestKey],
+      rootUri: registeredUri,
       relativePath,
     };
   }
@@ -371,7 +578,7 @@ export class TauriPluginFsBackend implements LocalFsBackend {
 
       let dirChildren: EntryMetadataWithUri[];
       try {
-        dirChildren = await saf.readDir(currentDirUri);
+        dirChildren = await this.readSafDirDeduped(saf, currentDirUri);
       } catch {
         return null;
       }
@@ -421,8 +628,13 @@ export class TauriPluginFsBackend implements LocalFsBackend {
     if (this.isAndroidRuntime()) {
       const saf = await this.getAndroidSaf();
       try {
-        const pickedUri = await saf.showOpenDirPicker();
+        const pickedUri = await saf.showOpenDirPicker(
+          ANDROID_LOCAL_DIR_PICKER_OPTIONS
+        );
         if (!pickedUri) return null;
+
+        // Hard-block Google Drive and external cloud virtual providers even if an OEM picker ignores `localOnly: true`
+        assertAllowedLocalSafFsUri(pickedUri);
 
         await saf.persistPickerUriPermission(pickedUri).catch(() => {
           // Non-fatal if a third-party provider does not support persistable grants;
@@ -468,7 +680,9 @@ export class TauriPluginFsBackend implements LocalFsBackend {
       });
       if (!selected) return null;
       const raw = Array.isArray(selected) ? selected[0] ?? null : selected;
-      return raw ? normalizePickedAndroidPath(raw) : null;
+      if (!raw) return null;
+      assertAllowedLocalAndroidPathOrUri(raw);
+      return normalizePickedAndroidPath(raw);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (/cancelled|canceled/i.test(msg)) {
@@ -486,7 +700,7 @@ export class TauriPluginFsBackend implements LocalFsBackend {
       if (!target || target.kind !== 'Dir') {
         throw new Error(`폴더를 읽을 수 없습니다: ${dirPath}`);
       }
-      const entries = await saf.readDir(target.uri);
+      const entries = await this.readSafDirDeduped(saf, target.uri);
       for (const e of entries) {
         this.safEntryCache.set(`${normPath}/${e.name}`, {
           kind: e.type,
@@ -624,7 +838,10 @@ export class TauriPluginFsBackend implements LocalFsBackend {
       try {
         const entry = await this.resolveSafEntry(targetPath);
         return entry !== null;
-      } catch {
+      } catch (err) {
+        if (err instanceof DisallowedNonLocalUriError) {
+          throw err;
+        }
         return false;
       }
     }
@@ -864,6 +1081,8 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
     projectName: string;
     scrivxFileName: string;
   }> {
+    assertAllowedLocalAndroidPathOrUri(selectedPath);
+
     let projectRoot = normalizePickedAndroidPath(selectedPath);
     if (!isSafVirtualPath(projectRoot)) {
       projectRoot = projectRoot.replace(/[\\/]+$/, '');
@@ -1103,9 +1322,21 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
       return { contentRtf: '', synopsisTxt: '', notesRtf: '' };
     }
 
-    const readOptional = async (name: string): Promise<string> => {
-      const target = joinFsPath(uuidDir, name);
-      if (!(await this.backend.exists(target))) return '';
+    const dirEntries = await this.backend.readDir(uuidDir).catch(() => null);
+    const findFileEntryName = (expectedName: string): string | null => {
+      if (!dirEntries) return expectedName;
+      const lower = expectedName.toLowerCase();
+      const matched = dirEntries.find(
+        (entry) => entry.isFile && entry.name.toLowerCase() === lower
+      );
+      return matched ? matched.name : null;
+    };
+
+    const readOptional = async (expectedName: string): Promise<string> => {
+      const actualName = findFileEntryName(expectedName);
+      if (!actualName) return '';
+      const target = joinFsPath(uuidDir, actualName);
+      if (!dirEntries && !(await this.backend.exists(target))) return '';
       return this.backend.readTextFile(target).catch(() => '');
     };
 
@@ -1209,18 +1440,29 @@ export async function openLocalScrivProjectBundle(
   const rawFiles: Record<string, RawScrivenerDocFiles> = {};
   const documents: Record<string, DocumentData> = {};
 
-  await Promise.all(
-    allUuids.map(async (uuid) => {
-      const raw = await provider.readDoc(validated.projectRoot, uuid);
-      rawFiles[uuid] = raw;
-      documents[uuid] = {
-        uuid,
-        content: raw.contentRtf ? decodeRtfToPlainText(raw.contentRtf) : '',
-        synopsis: raw.synopsisTxt ?? '',
-        notes: raw.notesRtf ? decodeRtfToPlainText(raw.notesRtf) : '',
-      };
-    })
-  );
+  if (allUuids.length > 0) {
+    // Pre-warm `Files` and `Files/Data` once so SAF caches all UUID directory URIs in a single pass
+    await provider
+      .getBackend()
+      .readDir(joinFsPath(validated.projectRoot, 'Files', 'Data'))
+      .catch(() => []);
+
+    for (let i = 0; i < allUuids.length; i += LOCAL_DOC_READ_CONCURRENCY) {
+      const batch = allUuids.slice(i, i + LOCAL_DOC_READ_CONCURRENCY);
+      await Promise.all(
+        batch.map(async (uuid) => {
+          const raw = await provider.readDoc(validated.projectRoot, uuid);
+          rawFiles[uuid] = raw;
+          documents[uuid] = {
+            uuid,
+            content: raw.contentRtf ? decodeRtfToPlainText(raw.contentRtf) : '',
+            synopsis: raw.synopsisTxt ?? '',
+            notes: raw.notesRtf ? decodeRtfToPlainText(raw.notesRtf) : '',
+          };
+        })
+      );
+    }
+  }
 
   return {
     projectRoot: validated.projectRoot,

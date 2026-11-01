@@ -23,6 +23,7 @@ import {
   saveGoogleOAuthCredentials,
 } from '../lib/drive';
 import { getIntlLocaleTag, useI18n } from '../lib/i18n';
+import { DisallowedNonLocalUriError } from '../lib/storage';
 import { useScrivStore } from '../store/useScrivStore';
 import { GoogleDriveLogoIcon } from './LibraryPane';
 
@@ -301,6 +302,15 @@ export const DriveProjectExplorerModal: React.FC = () => {
     }
   };
 
+  const formatLocalOpenError = (err: unknown, fallback: string): string => {
+    if (err instanceof DisallowedNonLocalUriError) {
+      return err.reason === 'google-drive'
+        ? t.explorer.blockedGoogleDriveInLocalError
+        : t.explorer.blockedExternalCloudInLocalError;
+    }
+    return err instanceof Error ? err.message : fallback;
+  };
+
   const handlePickLocalFolder = async () => {
     setActionError(null);
     setIsPickingLocal(true);
@@ -308,9 +318,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
       await pickAndOpenLocalFolder();
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : t.explorer.openLocalFolderFailedError
+        formatLocalOpenError(err, t.explorer.openLocalFolderFailedError)
       );
     } finally {
       setIsPickingLocal(false);
@@ -324,9 +332,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
       await openLocalFolderByPath(path);
     } catch (err) {
       setActionError(
-        err instanceof Error
-          ? err.message
-          : t.explorer.reopenRecentLocalFailedError
+        formatLocalOpenError(err, t.explorer.reopenRecentLocalFailedError)
       );
     } finally {
       setOpeningId(null);

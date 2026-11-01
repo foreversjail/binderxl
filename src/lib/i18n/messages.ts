@@ -289,6 +289,8 @@ export interface AppMessages {
     openCloudProjectFailedError: string;
     openLocalFolderFailedError: string;
     reopenRecentLocalFailedError: string;
+    blockedGoogleDriveInLocalError: string;
+    blockedExternalCloudInLocalError: string;
     dialogAria: string;
     headerTitle: string;
     headerSubtitle: string;
@@ -544,7 +546,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         sectionTitle: '언어 설정 (Language)',
         selectAria: '앱 표시 언어 선택',
         description: (resolvedLabel) =>
-          `현재 표시 언어: ${resolvedLabel} (초기 기본값은 시스템 언어가 한국어면 한국어, 그 외에는 영어로 설정됩니다)`,
+          `현재 표시 언어: ${resolvedLabel}`,
         options: {
           ko: '한국어 (Korean)',
           koDesc: '앱 인터페이스를 한국어로 표시합니다',
@@ -701,6 +703,10 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       openLocalFolderFailedError: '기기 내부 .scriv 폴더를 열지 못했습니다.',
       reopenRecentLocalFailedError:
         '최근 로컬 프로젝트를 다시 열지 못했습니다.',
+      blockedGoogleDriveInLocalError:
+        'Google Drive 앱 경로는 로컬 저장소 열기에서 사용할 수 없습니다. 기기 내장 저장소(Documents, Download 등)의 폴더를 선택하거나, 앱 내 [Google Drive 클라우드] 메뉴로 열어 주세요.',
+      blockedExternalCloudInLocalError:
+        '외부 클라우드 및 가상 저장소 경로는 로컬 저장소 열기에서 지원되지 않습니다. 기기 내장 저장소(Documents, Download 등)에 있는 .scriv 폴더를 선택해 주세요.',
       dialogAria: '프로젝트 열기 및 저장소 전환',
       headerTitle: 'Scrivener 프로젝트 열기 · 저장소 선택',
       headerSubtitle:
@@ -981,7 +987,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         description: (resolvedLabel) =>
           `Current display language: ${resolvedLabel}`,
         options: {
-          ko: '한국어 (Korean)',
+          ko: '한국어',
           koDesc: '앱 인터페이스를 한국어로 표시합니다',
           en: 'English',
           enDesc: 'Display the app interface in English',
@@ -1137,6 +1143,10 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       openCloudProjectFailedError: 'Failed to open cloud project.',
       openLocalFolderFailedError: 'Failed to open local .scriv folder.',
       reopenRecentLocalFailedError: 'Failed to reopen recent local project.',
+      blockedGoogleDriveInLocalError:
+        'Google Drive app folders cannot be opened in Local Mode. Please select a folder on your device internal storage (e.g. Documents or Download), or use the [Google Drive Cloud] menu in the app.',
+      blockedExternalCloudInLocalError:
+        'External cloud or virtual storage locations are not supported in Local Mode. Please select a .scriv folder stored on your device internal storage (e.g. Documents or Download).',
       dialogAria: 'Open project and switch storage',
       headerTitle: 'Open Scrivener Project · Select Storage',
       headerSubtitle:

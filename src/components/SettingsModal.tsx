@@ -27,6 +27,7 @@ import {
 import { BUILTIN_FONTS } from '../lib/fonts';
 import { useI18n } from '../lib/i18n';
 import { getScrivenerPaths } from '../lib/scrivener';
+import { DisallowedNonLocalUriError } from '../lib/storage';
 import { useScrivStore } from '../store/useScrivStore';
 import {
   BUILTIN_PRESETS,
@@ -483,6 +484,7 @@ export const SettingsModal: React.FC = () => {
     null
   );
   const [syncActionNotice, setSyncActionNotice] = useState<string | null>(null);
+  const [localPickerError, setLocalPickerError] = useState<string | null>(null);
   const [isSyncingManual, setIsSyncingManual] = useState(false);
   const [showDevTools, setShowDevTools] = useState(false);
   const [showRawInspector, setShowRawInspector] = useState(false);
@@ -607,15 +609,23 @@ export const SettingsModal: React.FC = () => {
   };
 
   const handlePickLocalFolderFromSettings = async () => {
+    setLocalPickerError(null);
     try {
       const opened = await pickAndOpenLocalFolder();
       if (opened) {
         setSettingsOpen(false);
       }
     } catch (err) {
-      showTemporarySyncNotice(
-        err instanceof Error ? err.message : t.library.openLocalFailed
-      );
+      const errMsg =
+        err instanceof DisallowedNonLocalUriError
+          ? err.reason === 'google-drive'
+            ? t.explorer.blockedGoogleDriveInLocalError
+            : t.explorer.blockedExternalCloudInLocalError
+          : err instanceof Error
+            ? err.message
+            : t.library.openLocalFailed;
+      setLocalPickerError(errMsg);
+      showTemporarySyncNotice(errMsg);
     }
   };
 
@@ -1332,6 +1342,11 @@ export const SettingsModal: React.FC = () => {
                   <FolderOpen className="h-4 w-4" />
                   <span>{t.settings.sync.openLocalFolderButton}</span>
                 </button>
+                {localPickerError && (
+                  <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-[11px] font-medium leading-relaxed text-rose-600 dark:text-rose-400">
+                    {localPickerError}
+                  </p>
+                )}
               </section>
 
               {/* 3) Auto-Save / Auto-Sync Settings + [지금 즉시 동기화] & [오프라인 캐시 초기화] */}
