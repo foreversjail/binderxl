@@ -4,15 +4,15 @@ import { StorageBackendKind } from '../../types/scrivener';
 export interface StorageProjectSummary {
   id: string;
   name: string;
-  root: string; // Google Drive folder ID or local directory path
+  root: string; // Google Drive folder ID, Dropbox folder path, or local directory path
   modifiedTime: string;
   kind: StorageBackendKind;
 }
 
 /**
- * Step 7 Section 2.1: Unified Storage Provider Interface (`StorageProvider`)
- * Controls both Google Drive (`.scriv` cloud folder) and Local Device File System (`.scriv` disk folder)
- * with identical business logic.
+ * Step 7 & Step 8: Unified Storage Provider Interface (`StorageProvider`)
+ * Controls Google Drive (`.scriv` cloud folder), Dropbox (`.scriv` path-based cloud folder),
+ * and Local Device File System (`.scriv` disk folder) with identical business logic.
  */
 export interface StorageProvider {
   readonly kind: StorageBackendKind;

@@ -6,6 +6,9 @@ import {
   DEFAULT_AUTO_SAVE_INTERVAL_SEC,
   detectDeviceLocale,
   DocumentData,
+  DropboxAccountStatus,
+  DropboxProjectMapping,
+  DropboxScrivFolderSummary,
   DriveProjectMapping,
   DriveScrivFolderSummary,
   EditorSettings,
@@ -77,8 +80,24 @@ import {
   syncDirtyItemsToDrive,
 } from '../lib/drive';
 import {
+  clearDropboxAuthSession,
+  completeDropboxOAuthCallbackUrl,
+  DropboxApiClient,
+  ensureValidDropboxAccessToken,
+  isDropboxOAuthCallbackUrl,
+  launchOneClickDropboxOAuthPkce,
+  loadDropboxAuthSession,
+  loadSavedDropboxAppKey,
+  normalizeDropboxItemPath,
+  openScrivProjectFromDropbox,
+  saveDropboxAppKey,
+  scheduleDropboxSilentTokenRefresh,
+  syncDirtyItemsToDropbox,
+} from '../lib/dropbox';
+import {
   classifyAndroidSafUriOrigin,
   DisallowedNonLocalUriError,
+  DropboxStorageProvider,
   GoogleDriveStorageProvider,
   loadRecentLocalProjects,
   LocalFileSystemStorageProvider,
@@ -151,6 +170,7 @@ export const SYNC_DEBOUNCE_MS = DEFAULT_AUTO_SAVE_INTERVAL_SEC * 1000;
 
 let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let customDriveClientOverride: GoogleDriveApiClient | null = null;
+let customDropboxClientOverride: DropboxApiClient | null = null;
 let customLocalProviderOverride: LocalFileSystemStorageProvider | null = null;
 let defaultLocalProviderInstance: LocalFileSystemStorageProvider | null = null;
 let pendingLocalIoChain: Promise<void> = Promise.resolve();
@@ -161,6 +181,12 @@ export function setCustomDriveClientForTesting(
   client: GoogleDriveApiClient | null
 ): void {
   customDriveClientOverride = client;
+}
+
+export function setCustomDropboxClientForTesting(
+  client: DropboxApiClient | null
+): void {
+  customDropboxClientOverride = client;
 }
 
 export function setCustomLocalStorageProviderForTesting(
@@ -300,6 +326,61 @@ function markSyncItemDirty(
   };
 }
 
+function resolveProjectCacheKey(params: {
+  storageKind?: StorageBackendKind;
+  localProjectRoot?: string | null;
+  driveMapping?: DriveProjectMapping | null;
+  dropboxMapping?: DropboxProjectMapping | null;
+}): string {
+  if (params.storageKind === 'local' && params.localProjectRoot) {
+    return `local:${params.localProjectRoot}`;
+  }
+  if (params.storageKind === 'dropbox' && params.dropboxMapping?.projectRoot) {
+    return `dropbox:${params.dropboxMapping.projectRoot}`;
+  }
+  if (params.driveMapping?.projectFolderId) {
+    return `project:${params.driveMapping.projectFolderId}`;
+  }
+  if (params.dropboxMapping?.projectRoot) {
+    return `dropbox:${params.dropboxMapping.projectRoot}`;
+  }
+  return 'active-local-workspace';
+}
+
+function resolveScrivxFileRef(state: {
+  storageKind: StorageBackendKind;
+  driveMapping: DriveProjectMapping | null;
+  dropboxMapping: DropboxProjectMapping | null;
+}): string | undefined {
+  if (state.storageKind === 'dropbox') {
+    return state.dropboxMapping?.scrivxPath;
+  }
+  return state.driveMapping?.scrivxFileId;
+}
+
+function resolveDocFileRef(
+  state: {
+    storageKind: StorageBackendKind;
+    driveMapping: DriveProjectMapping | null;
+    dropboxMapping: DropboxProjectMapping | null;
+  },
+  upperUuid: string,
+  kind: 'content' | 'synopsis' | 'notes'
+): string | undefined {
+  if (state.storageKind === 'dropbox') {
+    const entry = state.dropboxMapping?.dataFilesByUuid[upperUuid];
+    if (!entry) return undefined;
+    if (kind === 'content') return entry.contentPath;
+    if (kind === 'synopsis') return entry.synopsisPath;
+    return entry.notesPath;
+  }
+  const entry = state.driveMapping?.dataFoldersByUuid[upperUuid];
+  if (!entry) return undefined;
+  if (kind === 'content') return entry.contentFileId;
+  if (kind === 'synopsis') return entry.synopsisFileId;
+  return entry.notesFileId;
+}
+
 interface ScrivStoreState {
   isHydrated: boolean;
   projectName: string;
@@ -307,17 +388,23 @@ interface ScrivStoreState {
   localProjectRoot: string | null;
   recentLocalProjects: RecentLocalProject[];
   isOAuthPending: boolean;
+  oauthPendingProvider: 'gdrive' | 'dropbox' | null;
   driveStatus: GoogleDriveAccountStatus;
+  dropboxStatus: DropboxAccountStatus;
 
   // Step 5 Google Drive mapping, Offline Sync Queue, & Conflict Guard states
   driveMapping: DriveProjectMapping | null;
+  dropboxMapping: DropboxProjectMapping | null;
   syncItems: Record<string, SyncItemRecord>;
   activeConflict: SyncConflictInfo | null;
   lastBackupScrivxName: string | null;
   isProjectExplorerOpen: boolean;
   availableDriveProjects: DriveScrivFolderSummary[];
   isLoadingDriveProjects: boolean;
+  availableDropboxProjects: DropboxScrivFolderSummary[];
+  isLoadingDropboxProjects: boolean;
   oauthClientId: string;
+  dropboxAppKey: string;
 
   // Step 2 Scrivener 3 Core Engine representations (.scrivx XML + Files/Data/[UUID]/*.rtf)
   rawScrivxXml: string;
@@ -350,15 +437,26 @@ interface ScrivStoreState {
 
   // Step 5 Cloud, Sync Queue, Explorer & Conflict Resolution actions
   getDriveClient: () => GoogleDriveApiClient | null;
+  getDropboxClient: () => DropboxApiClient | null;
   getLocalStorageProvider: () => LocalFileSystemStorageProvider;
   getActiveStorageProvider: () => StorageProvider | null;
   flushLocalDiskWrites: () => Promise<void>;
   setProjectExplorerOpen: (open: boolean) => void;
   setNetworkOnline: (online: boolean) => void;
   setOAuthClientId: (clientId: string) => void;
+  setDropboxAppKey: (appKey: string) => void;
   startOneClickGoogleLogin: (options?: {
     openExternalUrl?: (url: string) => Promise<void>;
     isNativeRuntime?: boolean;
+  }) => Promise<{
+    authUrl: string;
+    state: string;
+    redirectUri: string;
+  }>;
+  startOneClickDropboxLogin: (options?: {
+    openExternalUrl?: (url: string) => Promise<void>;
+    isNativeRuntime?: boolean;
+    appKeyOverride?: string;
   }) => Promise<{
     authUrl: string;
     state: string;
@@ -381,8 +479,14 @@ interface ScrivStoreState {
   }) => Promise<void>;
   connectDemoCloudDrive: () => Promise<void>;
   disconnectGoogleDrive: () => void;
+  disconnectDropbox: () => void;
   refreshDriveProjectList: () => Promise<DriveScrivFolderSummary[]>;
+  refreshDropboxProjectList: () => Promise<DropboxScrivFolderSummary[]>;
   openDriveProject: (folder: { id: string; name: string }) => Promise<void>;
+  openDropboxProject: (folder: {
+    pathDisplay: string;
+    name: string;
+  }) => Promise<void>;
   flushSyncQueue: (forceOverwriteKeys?: Set<string>) => Promise<void>;
   syncNow: () => Promise<void>;
   clearOfflineCache: () => Promise<void>;
@@ -428,6 +532,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   localProjectRoot: null,
   recentLocalProjects: loadRecentLocalProjects(),
   isOAuthPending: false,
+  oauthPendingProvider: null,
   driveStatus: {
     connected: false,
     isOnline: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
@@ -438,15 +543,29 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     lastSyncedAt: null,
     errorMessage: null,
   },
+  dropboxStatus: {
+    connected: false,
+    isOnline: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+    email: null,
+    accountId: null,
+    syncState: 'offline',
+    dirtyCount: 0,
+    lastSyncedAt: null,
+    errorMessage: null,
+  },
 
   driveMapping: null,
+  dropboxMapping: null,
   syncItems: {},
   activeConflict: null,
   lastBackupScrivxName: null,
   isProjectExplorerOpen: false,
   availableDriveProjects: [],
   isLoadingDriveProjects: false,
+  availableDropboxProjects: [],
+  isLoadingDropboxProjects: false,
   oauthClientId: loadSavedGoogleClientId(),
+  dropboxAppKey: loadSavedDropboxAppKey(),
 
   rawScrivxXml: EMPTY_SCRIVX_XML,
   rawFiles: {},
@@ -484,12 +603,26 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     return null;
   },
 
+  getDropboxClient: () => {
+    if (customDropboxClientOverride) return customDropboxClientOverride;
+    const { dropboxStatus } = get();
+    if (!dropboxStatus.connected) return null;
+    return new DropboxApiClient({
+      getAccessToken: () => ensureValidDropboxAccessToken(),
+    });
+  },
+
   getLocalStorageProvider: () => resolveLocalStorageProvider(),
 
   getActiveStorageProvider: () => {
     const state = get();
     if (state.storageKind === 'local') {
       return resolveLocalStorageProvider();
+    }
+    if (state.storageKind === 'dropbox') {
+      const dbxClient = state.getDropboxClient();
+      if (!dbxClient) return null;
+      return new DropboxStorageProvider(dbxClient, state.dropboxMapping);
     }
     const client = state.getDriveClient();
     if (!client) return null;
@@ -626,6 +759,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       clearGoogleAuthSession();
     }
     const savedAuth = rawSavedAuth?.mode === 'oauth' ? rawSavedAuth : null;
+    const savedDropboxAuth = loadDropboxAuthSession();
     const purgedSafRoots = purgeDisallowedPersistedSafRoots();
     const recents = loadRecentLocalProjects();
     const isOnline =
@@ -637,6 +771,18 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           driveStatus: {
             ...s.driveStatus,
             email: refreshed.email ?? s.driveStatus.email,
+          },
+        }));
+      });
+    }
+
+    if (savedDropboxAuth?.refreshToken) {
+      scheduleDropboxSilentTokenRefresh((refreshed) => {
+        set((s) => ({
+          dropboxStatus: {
+            ...s.dropboxStatus,
+            email: refreshed.email ?? s.dropboxStatus.email,
+            accountId: refreshed.accountId ?? s.dropboxStatus.accountId,
           },
         }));
       });
@@ -676,13 +822,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     let hydratedState: Partial<ScrivStoreState> = {};
 
     if (validCachedProject) {
-      const projectKey =
-        validCachedProject.storageKind === 'local' &&
-        validCachedProject.localProjectRoot
-          ? `local:${validCachedProject.localProjectRoot}`
-          : validCachedProject.driveMapping?.projectFolderId
-            ? `project:${validCachedProject.driveMapping.projectFolderId}`
-            : 'active-local-workspace';
+      const projectKey = resolveProjectCacheKey({
+        storageKind: validCachedProject.storageKind,
+        localProjectRoot: validCachedProject.localProjectRoot,
+        driveMapping: validCachedProject.driveMapping,
+        dropboxMapping: validCachedProject.dropboxMapping,
+      });
       const queuedDirty = await loadDirtySyncQueueFromDb(projectKey);
 
       const mergedSyncItems: Record<string, SyncItemRecord> = {
@@ -715,9 +860,14 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           binder: parsed.binder,
           documents: parsed.documents,
           driveMapping:
-            validCachedProject.storageKind === 'local'
+            validCachedProject.storageKind === 'local' ||
+            validCachedProject.storageKind === 'dropbox'
               ? null
               : validCachedProject.driveMapping ?? null,
+          dropboxMapping:
+            validCachedProject.storageKind === 'dropbox'
+              ? validCachedProject.dropboxMapping ?? null
+              : null,
           syncItems: mergedSyncItems,
           selectedFolderId:
             findItemByUuid(parsed.binder, validCachedProject.selectedFolderId)
@@ -739,9 +889,14 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           binder: validCachedProject.binder,
           documents: validCachedProject.documents,
           driveMapping:
-            validCachedProject.storageKind === 'local'
+            validCachedProject.storageKind === 'local' ||
+            validCachedProject.storageKind === 'dropbox'
               ? null
               : validCachedProject.driveMapping ?? null,
+          dropboxMapping:
+            validCachedProject.storageKind === 'dropbox'
+              ? validCachedProject.dropboxMapping ?? null
+              : null,
           syncItems: mergedSyncItems,
           selectedFolderId:
             findItemByUuid(
@@ -771,6 +926,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         binder: EMPTY_BINDER,
         documents: {},
         driveMapping: null,
+        dropboxMapping: null,
         syncItems: {},
         selectedFolderId: DEFAULT_DRAFT_ID,
         selectedSheetId: null,
@@ -787,12 +943,14 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       : createDefaultSettings();
 
     const isOAuthConnected = Boolean(savedAuth && savedAuth.mode === 'oauth');
+    const isDropboxConnected = Boolean(savedDropboxAuth?.accessToken);
     const driveMode: GoogleDriveAccountStatus['mode'] =
       effectiveStorageKind === 'local' ? 'local' : 'oauth';
 
     set({
       isHydrated: true,
       oauthClientId: loadSavedGoogleClientId(),
+      dropboxAppKey: loadSavedDropboxAppKey(),
       recentLocalProjects: recents,
       ...hydratedState,
       driveStatus: {
@@ -801,7 +959,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         isOnline,
         mode: driveMode,
         email: isOAuthConnected ? savedAuth?.email ?? null : null,
-        dirtyCount,
+        dirtyCount: effectiveStorageKind === 'dropbox' ? 0 : dirtyCount,
         syncState:
           effectiveStorageKind === 'local'
             ? dirtyCount > 0
@@ -809,15 +967,34 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
               : 'synced'
             : !isOAuthConnected || !isOnline
               ? 'offline'
-              : dirtyCount > 0
+              : effectiveStorageKind === 'gdrive' && dirtyCount > 0
                 ? 'pending'
                 : 'synced',
+      },
+      dropboxStatus: {
+        ...get().dropboxStatus,
+        connected: isDropboxConnected,
+        isOnline,
+        email: isDropboxConnected ? savedDropboxAuth?.email ?? null : null,
+        accountId: isDropboxConnected
+          ? savedDropboxAuth?.accountId ?? null
+          : null,
+        dirtyCount: effectiveStorageKind === 'dropbox' ? dirtyCount : 0,
+        syncState:
+          !isDropboxConnected || !isOnline
+            ? 'offline'
+            : effectiveStorageKind === 'dropbox' && dirtyCount > 0
+              ? 'pending'
+              : 'synced',
       },
       settings: hydratedSettings,
     });
 
     if (isOAuthConnected && isOnline) {
       void get().refreshDriveProjectList();
+    }
+    if (isDropboxConnected && isOnline) {
+      void get().refreshDropboxProjectList();
     }
 
     if (
@@ -835,6 +1012,14 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       hydratedSettings.autoSaveEnabled
     ) {
       void get().flushSyncQueue();
+    } else if (
+      effectiveStorageKind === 'dropbox' &&
+      isDropboxConnected &&
+      isOnline &&
+      dirtyCount > 0 &&
+      hydratedSettings.autoSaveEnabled
+    ) {
+      void get().flushSyncQueue();
     }
   },
 
@@ -843,16 +1028,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const hasRealProjectOrContent = Boolean(
       (state.storageKind === 'local' && state.localProjectRoot) ||
         state.driveMapping ||
+        state.dropboxMapping ||
         Object.keys(state.documents).length > 0 ||
         state.binder.length > 3
     );
 
-    const projectKey =
-      state.storageKind === 'local' && state.localProjectRoot
-        ? `local:${state.localProjectRoot}`
-        : state.driveMapping?.projectFolderId
-          ? `project:${state.driveMapping.projectFolderId}`
-          : 'active-local-workspace';
+    const projectKey = resolveProjectCacheKey(state);
 
     if (hasRealProjectOrContent) {
       void saveCachedProject(
@@ -868,6 +1049,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           selectedSheetId: state.selectedSheetId,
           expandedFolderIds: state.expandedFolderIds,
           driveMapping: state.driveMapping,
+          dropboxMapping: state.dropboxMapping,
           syncItems: state.syncItems,
         },
         projectKey
@@ -946,6 +1128,97 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }
 
     const dirtyCount = countDirtyItems(state.syncItems);
+
+    if (state.storageKind === 'dropbox') {
+      const canSyncDropbox =
+        state.dropboxStatus.connected &&
+        state.dropboxStatus.isOnline &&
+        Boolean(state.dropboxMapping);
+
+      if (state.activeConflict) {
+        set((s) => ({
+          dropboxStatus: {
+            ...s.dropboxStatus,
+            dirtyCount,
+            syncState: 'conflict',
+          },
+        }));
+        return;
+      }
+
+      if (!canSyncDropbox) {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        set((s) => ({
+          dropboxStatus: {
+            ...s.dropboxStatus,
+            dirtyCount,
+            syncState: 'offline',
+          },
+        }));
+        return;
+      }
+
+      if (dirtyCount === 0) {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        set((s) => ({
+          dropboxStatus: {
+            ...s.dropboxStatus,
+            dirtyCount: 0,
+            syncState: 'synced',
+          },
+        }));
+        return;
+      }
+
+      if (options.immediateSync) {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        void get().flushSyncQueue();
+        return;
+      }
+
+      set((s) => ({
+        dropboxStatus: {
+          ...s.dropboxStatus,
+          dirtyCount,
+          syncState: isSyncInFlight ? 'syncing' : 'pending',
+        },
+      }));
+
+      if (!state.settings.autoSaveEnabled) {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        return;
+      }
+
+      if (options.scheduleSync !== false) {
+        if (options.resetTimer && syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        if (!syncDebounceTimer) {
+          const intervalMs = state.settings.autoSaveIntervalSec * 1000;
+          syncDebounceTimer = setTimeout(() => {
+            syncDebounceTimer = null;
+            if (get().settings.autoSaveEnabled) {
+              void get().flushSyncQueue();
+            }
+          }, intervalMs);
+        }
+      }
+      return;
+    }
+
     const canSyncOnline =
       state.driveStatus.connected &&
       state.driveStatus.isOnline &&
@@ -1051,17 +1324,13 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const hasRealProjectOrContent = Boolean(
       (state.storageKind === 'local' && state.localProjectRoot) ||
         state.driveMapping ||
+        state.dropboxMapping ||
         Object.keys(state.documents).length > 0 ||
         state.binder.length > 3
     );
     if (!hasRealProjectOrContent) return;
 
-    const projectKey =
-      state.storageKind === 'local' && state.localProjectRoot
-        ? `local:${state.localProjectRoot}`
-        : state.driveMapping?.projectFolderId
-          ? `project:${state.driveMapping.projectFolderId}`
-          : 'active-local-workspace';
+    const projectKey = resolveProjectCacheKey(state);
 
     await flushProjectAndQueueImmediate(
       {
@@ -1076,6 +1345,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         selectedSheetId: state.selectedSheetId,
         expandedFolderIds: state.expandedFolderIds,
         driveMapping: state.driveMapping,
+        dropboxMapping: state.dropboxMapping,
         syncItems: state.syncItems,
       },
       projectKey,
@@ -1104,11 +1374,14 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       localProjectRoot: null,
       recentLocalProjects: loadRecentLocalProjects(),
       isOAuthPending: false,
+      oauthPendingProvider: null,
       driveMapping: freshDemo.mapping,
+      dropboxMapping: null,
       syncItems: freshDemo.syncItems,
       activeConflict: null,
       lastBackupScrivxName: null,
       oauthClientId: loadSavedGoogleClientId(),
+      dropboxAppKey: loadSavedDropboxAppKey(),
       rawScrivxXml: INITIAL_MOCK_SCRIVX_XML,
       rawFiles: INITIAL_MOCK_RAW_FILES,
       binder: freshHydrated.binder,
@@ -1139,6 +1412,9 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     if (open && get().driveStatus.connected && get().driveStatus.isOnline) {
       void get().refreshDriveProjectList();
     }
+    if (open && get().dropboxStatus.connected && get().dropboxStatus.isOnline) {
+      void get().refreshDropboxProjectList();
+    }
   },
 
   setNetworkOnline: (online) => {
@@ -1148,23 +1424,44 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         driveStatus: {
           ...state.driveStatus,
           isOnline: online,
-          syncState: state.activeConflict
+          syncState:
+            state.storageKind === 'gdrive' && state.activeConflict
+              ? 'conflict'
+              : !online || !state.driveStatus.connected
+                ? 'offline'
+                : state.storageKind === 'gdrive' && dirtyCount > 0
+                  ? 'pending'
+                  : 'synced',
+        },
+        dropboxStatus: {
+          ...state.dropboxStatus,
+          isOnline: online,
+          syncState:
+            state.storageKind === 'dropbox' && state.activeConflict
             ? 'conflict'
-            : !online || !state.driveStatus.connected
+            : !online || !state.dropboxStatus.connected
               ? 'offline'
-              : dirtyCount > 0
+              : state.storageKind === 'dropbox' && dirtyCount > 0
                 ? 'pending'
                 : 'synced',
         },
       };
     });
 
+    const cur = get();
+    const isCloudConnected =
+      cur.storageKind === 'dropbox'
+        ? cur.dropboxStatus.connected
+        : cur.storageKind === 'gdrive'
+          ? cur.driveStatus.connected
+          : false;
+
     if (
       online &&
-      get().driveStatus.connected &&
-      !get().activeConflict &&
-      countDirtyItems(get().syncItems) > 0 &&
-      get().settings.autoSaveEnabled
+      isCloudConnected &&
+      !cur.activeConflict &&
+      countDirtyItems(cur.syncItems) > 0 &&
+      cur.settings.autoSaveEnabled
     ) {
       void get().flushSyncQueue();
     }
@@ -1175,8 +1472,13 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     set({ oauthClientId: clientId.trim() });
   },
 
+  setDropboxAppKey: (appKey) => {
+    saveDropboxAppKey(appKey);
+    set({ dropboxAppKey: appKey.trim() });
+  },
+
   startOneClickGoogleLogin: async (options) => {
-    set({ isOAuthPending: true });
+    set({ isOAuthPending: true, oauthPendingProvider: 'gdrive' });
     try {
       const launched = await launchOneClickGoogleOAuthPkce(options);
       return {
@@ -1185,12 +1487,86 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         redirectUri: launched.redirectUri,
       };
     } catch (err) {
-      set({ isOAuthPending: false });
+      set({ isOAuthPending: false, oauthPendingProvider: null });
+      throw err;
+    }
+  },
+
+  startOneClickDropboxLogin: async (options) => {
+    set({ isOAuthPending: true, oauthPendingProvider: 'dropbox' });
+    try {
+      const launched = await launchOneClickDropboxOAuthPkce(options);
+      return {
+        authUrl: launched.authUrl,
+        state: launched.state,
+        redirectUri: launched.redirectUri,
+      };
+    } catch (err) {
+      set({ isOAuthPending: false, oauthPendingProvider: null });
       throw err;
     }
   },
 
   handleOAuthCallbackUrl: async (callbackUrl, fetchImpl) => {
+    const hasGoogleState = callbackUrl.includes('state=scriv_oauth_');
+    const isDropboxCallback =
+      isDropboxOAuthCallbackUrl(callbackUrl) ||
+      (!hasGoogleState && get().oauthPendingProvider === 'dropbox');
+
+    if (isDropboxCallback) {
+      try {
+        const session = await completeDropboxOAuthCallbackUrl(
+          callbackUrl,
+          fetchImpl,
+          (refreshed) => {
+            set((s) => ({
+              dropboxStatus: {
+                ...s.dropboxStatus,
+                email: refreshed.email ?? s.dropboxStatus.email,
+                accountId: refreshed.accountId ?? s.dropboxStatus.accountId,
+              },
+            }));
+          }
+        );
+        if (!session) {
+          set({ isOAuthPending: false, oauthPendingProvider: null });
+          return false;
+        }
+
+        set((state) => ({
+          isOAuthPending: false,
+          oauthPendingProvider: null,
+          storageKind: 'dropbox',
+          localProjectRoot: null,
+          isProjectExplorerOpen: true,
+          dropboxStatus: {
+            ...state.dropboxStatus,
+            connected: true,
+            email: session.email ?? 'Dropbox 계정 연결됨',
+            accountId: session.accountId ?? null,
+            syncState: state.dropboxStatus.isOnline ? 'synced' : 'offline',
+            errorMessage: null,
+          },
+        }));
+
+        await get().refreshDropboxProjectList();
+        return true;
+      } catch (err) {
+        set((state) => ({
+          isOAuthPending: false,
+          oauthPendingProvider: null,
+          dropboxStatus: {
+            ...state.dropboxStatus,
+            errorMessage:
+              err instanceof Error
+                ? err.message
+                : 'Dropbox OAuth 로그인 처리 중 오류가 발생했습니다.',
+          },
+        }));
+        throw err;
+      }
+    }
+
     try {
       const session = await completeGoogleOAuthCallbackUrl(
         callbackUrl,
@@ -1205,12 +1581,13 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         }
       );
       if (!session) {
-        set({ isOAuthPending: false });
+        set({ isOAuthPending: false, oauthPendingProvider: null });
         return false;
       }
 
       set((state) => ({
         isOAuthPending: false,
+        oauthPendingProvider: null,
         storageKind: 'gdrive',
         localProjectRoot: null,
         isProjectExplorerOpen: true,
@@ -1229,6 +1606,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     } catch (err) {
       set((state) => ({
         isOAuthPending: false,
+        oauthPendingProvider: null,
         driveStatus: {
           ...state.driveStatus,
           errorMessage:
@@ -1254,9 +1632,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   openLocalFolderByPath: async (projectRoot) => {
     const state = get();
     if (
-      state.storageKind === 'gdrive' &&
-      state.driveStatus.connected &&
-      state.driveStatus.isOnline &&
+      ((state.storageKind === 'gdrive' &&
+        state.driveStatus.connected &&
+        state.driveStatus.isOnline) ||
+        (state.storageKind === 'dropbox' &&
+          state.dropboxStatus.connected &&
+          state.dropboxStatus.isOnline)) &&
       !state.activeConflict &&
       countDirtyItems(state.syncItems) > 0
     ) {
@@ -1296,6 +1677,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       localProjectRoot: loaded.projectRoot,
       recentLocalProjects: updatedRecents,
       driveMapping: null,
+      dropboxMapping: null,
       syncItems: {},
       activeConflict: null,
       lastBackupScrivxName: null,
@@ -1421,6 +1803,25 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }));
   },
 
+  disconnectDropbox: () => {
+    if (syncDebounceTimer && get().storageKind === 'dropbox') {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+    clearDropboxAuthSession();
+    set((state) => ({
+      availableDropboxProjects: [],
+      dropboxStatus: {
+        ...state.dropboxStatus,
+        connected: false,
+        email: null,
+        accountId: null,
+        syncState: 'offline',
+        errorMessage: null,
+      },
+    }));
+  },
+
   refreshDriveProjectList: async () => {
     const client = get().getDriveClient();
     if (!client) return [];
@@ -1448,6 +1849,33 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }
   },
 
+  refreshDropboxProjectList: async () => {
+    const client = get().getDropboxClient();
+    if (!client) return [];
+
+    set({ isLoadingDropboxProjects: true });
+    try {
+      const projects = await client.listScrivProjects();
+      set({
+        availableDropboxProjects: projects,
+        isLoadingDropboxProjects: false,
+      });
+      return projects;
+    } catch (err) {
+      set((s) => ({
+        isLoadingDropboxProjects: false,
+        dropboxStatus: {
+          ...s.dropboxStatus,
+          errorMessage:
+            err instanceof Error
+              ? err.message
+              : 'Dropbox .scriv 목록을 불러오지 못했습니다.',
+        },
+      }));
+      return [];
+    }
+  },
+
   openDriveProject: async (folder) => {
     const projectKey = `project:${folder.id}`;
     const state = get();
@@ -1460,8 +1888,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     ) {
       await get().flushLocalDiskWrites();
     } else if (
-      state.driveStatus.connected &&
-      state.driveStatus.isOnline &&
+      ((state.storageKind === 'gdrive' &&
+        state.driveStatus.connected &&
+        state.driveStatus.isOnline) ||
+        (state.storageKind === 'dropbox' &&
+          state.dropboxStatus.connected &&
+          state.dropboxStatus.isOnline)) &&
       !state.activeConflict &&
       countDirtyItems(state.syncItems) > 0
     ) {
@@ -1486,6 +1918,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         storageKind: 'gdrive',
         localProjectRoot: null,
         driveMapping: cached.driveMapping ?? null,
+        dropboxMapping: null,
         syncItems: cached.syncItems ?? {},
         activeConflict: null,
         rawScrivxXml: cached.rawScrivxXml,
@@ -1517,6 +1950,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       storageKind: 'gdrive',
       localProjectRoot: null,
       driveMapping: loaded.mapping,
+      dropboxMapping: null,
       syncItems: loaded.syncItems,
       activeConflict: null,
       rawScrivxXml: loaded.rawScrivxXml,
@@ -1540,9 +1974,198 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     get().persistSnapshot({ scheduleSync: false });
   },
 
+  openDropboxProject: async (folder) => {
+    const normalizedRoot = normalizeDropboxItemPath(folder.pathDisplay);
+    const projectKey = `dropbox:${normalizedRoot}`;
+    const state = get();
+
+    if (
+      state.storageKind === 'local' &&
+      state.localProjectRoot &&
+      (countDirtyItems(state.syncItems) > 0 || pendingLocalDeletedUuids.size > 0)
+    ) {
+      await get().flushLocalDiskWrites();
+    } else if (
+      ((state.storageKind === 'gdrive' &&
+        state.driveStatus.connected &&
+        state.driveStatus.isOnline) ||
+        (state.storageKind === 'dropbox' &&
+          state.dropboxStatus.connected &&
+          state.dropboxStatus.isOnline)) &&
+      !state.activeConflict &&
+      countDirtyItems(state.syncItems) > 0
+    ) {
+      await get().flushSyncQueue();
+    }
+
+    const client = get().getDropboxClient();
+    if (!client || !get().dropboxStatus.isOnline) {
+      const cached = await loadCachedProject(projectKey);
+      if (!cached || !cached.rawScrivxXml || !cached.rawFiles) {
+        throw new Error(
+          '오프라인 상태이며 로컬 캐시에 저장된 프로젝트 데이터가 없습니다.'
+        );
+      }
+      const parsed = hydrateBundleFromScrivenerFiles(
+        cached.rawScrivxXml,
+        cached.rawFiles
+      );
+      set({
+        projectName: cached.projectName,
+        storageKind: 'dropbox',
+        localProjectRoot: null,
+        driveMapping: null,
+        dropboxMapping: cached.dropboxMapping ?? null,
+        syncItems: cached.syncItems ?? {},
+        activeConflict: null,
+        rawScrivxXml: cached.rawScrivxXml,
+        rawFiles: cached.rawFiles,
+        binder: parsed.binder,
+        documents: parsed.documents,
+        selectedFolderId: parsed.binder[0]?.uuid ?? '',
+        selectedSheetId: findFirstTextSheet(parsed.binder[0])?.uuid ?? null,
+        expandedFolderIds: parsed.binder.slice(0, 2).map((b) => b.uuid),
+        isProjectExplorerOpen: false,
+      });
+      return;
+    }
+
+    set((s) => ({
+      dropboxStatus: {
+        ...s.dropboxStatus,
+        syncState: 'syncing',
+        errorMessage: null,
+      },
+    }));
+
+    const loaded = await openScrivProjectFromDropbox(client, folder);
+    const firstRoot = loaded.binder[0];
+    const firstSheet = firstRoot ? findFirstTextSheet(firstRoot) : null;
+
+    set((s) => ({
+      projectName: loaded.projectName,
+      storageKind: 'dropbox',
+      localProjectRoot: null,
+      driveMapping: null,
+      dropboxMapping: loaded.dropboxMapping,
+      syncItems: loaded.syncItems,
+      activeConflict: null,
+      rawScrivxXml: loaded.rawScrivxXml,
+      rawFiles: loaded.rawFiles,
+      binder: loaded.binder,
+      documents: loaded.documents,
+      selectedFolderId: firstRoot?.uuid ?? '',
+      selectedSheetId: firstSheet?.uuid ?? null,
+      expandedFolderIds: loaded.binder.slice(0, 2).map((b) => b.uuid),
+      isDistractionFree: false,
+      isProjectExplorerOpen: false,
+      dropboxStatus: {
+        ...s.dropboxStatus,
+        syncState: 'synced',
+        dirtyCount: 0,
+        lastSyncedAt: new Date().toISOString(),
+        errorMessage: null,
+      },
+    }));
+
+    get().persistSnapshot({ scheduleSync: false });
+  },
+
   flushSyncQueue: async (forceOverwriteKeys) => {
     if (isSyncInFlight && !forceOverwriteKeys) return;
     const state = get();
+
+    if (state.storageKind === 'dropbox') {
+      const dbxClient = state.getDropboxClient();
+      if (
+        !dbxClient ||
+        !state.dropboxMapping ||
+        !state.dropboxStatus.connected ||
+        !state.dropboxStatus.isOnline
+      ) {
+        return;
+      }
+
+      const dirtyCount = countDirtyItems(state.syncItems);
+      if (dirtyCount === 0) return;
+
+      if (syncDebounceTimer) {
+        clearTimeout(syncDebounceTimer);
+        syncDebounceTimer = null;
+      }
+
+      isSyncInFlight = true;
+      set((s) => ({
+        dropboxStatus: {
+          ...s.dropboxStatus,
+          syncState: 'syncing',
+          errorMessage: null,
+        },
+      }));
+
+      try {
+        const result = await syncDirtyItemsToDropbox({
+          client: dbxClient,
+          mapping: state.dropboxMapping,
+          binder: state.binder,
+          rawScrivxXml: state.rawScrivxXml,
+          rawFiles: state.rawFiles,
+          syncItems: state.syncItems,
+          forceOverwriteKeys,
+        });
+
+        if (result.status === 'conflict') {
+          const remainingDirty = countDirtyItems(result.syncItems);
+          set((s) => ({
+            dropboxMapping: result.mapping,
+            syncItems: result.syncItems,
+            activeConflict: result.conflict,
+            dropboxStatus: {
+              ...s.dropboxStatus,
+              dirtyCount: remainingDirty,
+              syncState: 'conflict',
+            },
+          }));
+          get().persistSnapshot({ scheduleSync: false });
+          return;
+        }
+
+        const remainingDirty = countDirtyItems(result.syncItems);
+        set((s) => ({
+          dropboxMapping: result.mapping,
+          syncItems: result.syncItems,
+          activeConflict: null,
+          ...(result.backedUpScrivxFileName
+            ? { lastBackupScrivxName: result.backedUpScrivxFileName }
+            : {}),
+          dropboxStatus: {
+            ...s.dropboxStatus,
+            dirtyCount: remainingDirty,
+            syncState: remainingDirty > 0 ? 'pending' : 'synced',
+            lastSyncedAt: new Date().toISOString(),
+            errorMessage: null,
+          },
+        }));
+        get().persistSnapshot({
+          scheduleSync: remainingDirty > 0 && get().settings.autoSaveEnabled,
+        });
+      } catch (err) {
+        set((s) => ({
+          dropboxStatus: {
+            ...s.dropboxStatus,
+            syncState: 'error',
+            errorMessage:
+              err instanceof Error
+                ? err.message
+                : 'Dropbox 동기화 중 네트워크 오류가 발생했습니다.',
+          },
+        }));
+      } finally {
+        isSyncInFlight = false;
+      }
+      return;
+    }
+
     const client = state.getDriveClient();
     if (
       !client ||
@@ -1668,6 +2291,50 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
 
     await state.flushToLocalIndexedDbNow();
 
+    if (state.storageKind === 'dropbox') {
+      if (!state.dropboxStatus.connected || !state.dropboxStatus.isOnline) {
+        return;
+      }
+      if (countDirtyItems(state.syncItems) > 0) {
+        await get().flushSyncQueue();
+        return;
+      }
+      const dbxClient = state.getDropboxClient();
+      if (!dbxClient || !state.dropboxMapping) return;
+
+      set((s) => ({
+        dropboxStatus: {
+          ...s.dropboxStatus,
+          syncState: 'syncing',
+          errorMessage: null,
+        },
+      }));
+
+      try {
+        await dbxClient.getMetadata(state.dropboxMapping.scrivxPath);
+        set((s) => ({
+          dropboxStatus: {
+            ...s.dropboxStatus,
+            syncState: 'synced',
+            lastSyncedAt: new Date().toISOString(),
+            errorMessage: null,
+          },
+        }));
+      } catch (err) {
+        set((s) => ({
+          dropboxStatus: {
+            ...s.dropboxStatus,
+            syncState: 'error',
+            errorMessage:
+              err instanceof Error
+                ? err.message
+                : 'Dropbox 수동 동기화 확인 중 오류가 발생했습니다.',
+          },
+        }));
+      }
+      return;
+    }
+
     if (!state.driveStatus.connected || !state.driveStatus.isOnline) {
       return;
     }
@@ -1741,6 +2408,15 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
               : 'offline',
           errorMessage: null,
         },
+        dropboxStatus: {
+          ...state.dropboxStatus,
+          dirtyCount: 0,
+          syncState:
+            state.dropboxStatus.connected && state.dropboxStatus.isOnline
+              ? 'synced'
+              : 'offline',
+          errorMessage: null,
+        },
       };
     });
   },
@@ -1748,8 +2424,53 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   resolveSyncConflict: async (strategy) => {
     const state = get();
     const conflict = state.activeConflict;
-    const client = state.getDriveClient();
-    if (!conflict || !client || !state.driveMapping) return;
+    if (!conflict) return;
+
+    const isDropbox =
+      conflict.provider === 'dropbox' || state.storageKind === 'dropbox';
+    const driveClient = isDropbox ? null : state.getDriveClient();
+    const dbxClient = isDropbox ? state.getDropboxClient() : null;
+
+    if (isDropbox && (!dbxClient || !state.dropboxMapping)) return;
+    if (!isDropbox && (!driveClient || !state.driveMapping)) return;
+
+    const scrivxFileRef = isDropbox
+      ? state.dropboxMapping!.scrivxPath
+      : state.driveMapping!.scrivxFileId;
+
+    const fetchRemoteFile = async (
+      fileRef: string
+    ): Promise<{ id: string; modifiedTime: string; text: string }> => {
+      if (isDropbox && dbxClient) {
+        const downloaded = await dbxClient.downloadFileWithMetadata(fileRef);
+        return {
+          id: downloaded.metadata?.path_display ?? fileRef,
+          modifiedTime: downloaded.serverModified ?? new Date().toISOString(),
+          text: downloaded.content,
+        };
+      }
+      const [meta, text] = await Promise.all([
+        driveClient!.getFileMetadata(fileRef),
+        driveClient!.downloadFileText(fileRef),
+      ]);
+      return {
+        id: meta.id,
+        modifiedTime: meta.modifiedTime,
+        text,
+      };
+    };
+
+    const markSyncingStatus = () => {
+      if (isDropbox) {
+        set((s) => ({
+          dropboxStatus: { ...s.dropboxStatus, syncState: 'syncing' },
+        }));
+      } else {
+        set((s) => ({
+          driveStatus: { ...s.driveStatus, syncState: 'syncing' },
+        }));
+      }
+    };
 
     // Option 2: [내 모바일 버전으로 덮어쓰기]
     if (strategy === 'overwrite-mobile') {
@@ -1760,14 +2481,14 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
 
     // Option 3: [클라우드 버전 불러오기]
     if (strategy === 'load-cloud') {
-      set((s) => ({
-        driveStatus: { ...s.driveStatus, syncState: 'syncing' },
-      }));
+      markSyncingStatus();
 
-      const [remoteMeta, remoteText] = await Promise.all([
-        client.getFileMetadata(conflict.fileId),
-        client.downloadFileText(conflict.fileId),
-      ]);
+      const remoteLoaded = await fetchRemoteFile(conflict.fileId);
+      const remoteMeta = {
+        id: remoteLoaded.id,
+        modifiedTime: remoteLoaded.modifiedTime,
+      };
+      const remoteText = remoteLoaded.text;
 
       if (conflict.kind === 'scrivx') {
         const parsedBinder = parseScrivx(remoteText);
@@ -1786,10 +2507,21 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         set({
           rawScrivxXml: remoteText,
           binder: parsedBinder,
-          driveMapping: {
-            ...state.driveMapping,
-            scrivxModifiedTime: remoteMeta.modifiedTime,
-          },
+          ...(isDropbox && state.dropboxMapping
+            ? {
+                dropboxMapping: {
+                  ...state.dropboxMapping,
+                  scrivxModifiedTime: remoteMeta.modifiedTime,
+                },
+              }
+            : state.driveMapping
+              ? {
+                  driveMapping: {
+                    ...state.driveMapping,
+                    scrivxModifiedTime: remoteMeta.modifiedTime,
+                  },
+                }
+              : {}),
           syncItems: nextSyncItems,
           activeConflict: null,
         });
@@ -1856,22 +2588,31 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       if (countDirtyItems(get().syncItems) > 0) {
         await get().flushSyncQueue();
       } else {
-        set((s) => ({
-          driveStatus: {
-            ...s.driveStatus,
-            dirtyCount: 0,
-            syncState: 'synced',
-            lastSyncedAt: new Date().toISOString(),
-          },
-        }));
+        if (isDropbox) {
+          set((s) => ({
+            dropboxStatus: {
+              ...s.dropboxStatus,
+              dirtyCount: 0,
+              syncState: 'synced',
+              lastSyncedAt: new Date().toISOString(),
+            },
+          }));
+        } else {
+          set((s) => ({
+            driveStatus: {
+              ...s.driveStatus,
+              dirtyCount: 0,
+              syncState: 'synced',
+              lastSyncedAt: new Date().toISOString(),
+            },
+          }));
+        }
       }
       return;
     }
 
     // Option 1 (Recommended): [안전하게 새 파일로 분리 저장 (권장)]
-    set((s) => ({
-      driveStatus: { ...s.driveStatus, syncState: 'syncing' },
-    }));
+    markSyncingStatus();
 
     if (conflict.uuid) {
       const uuid = conflict.uuid.toUpperCase();
@@ -1890,13 +2631,20 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       };
 
       // Fetch latest cloud file for original UUID + check latest cloud .scrivx so we don't collide on .scrivx
-      const [remoteFileMeta, remoteFileText, remoteScrivxMeta, remoteScrivxXml] =
-        await Promise.all([
-          client.getFileMetadata(conflict.fileId),
-          client.downloadFileText(conflict.fileId),
-          client.getFileMetadata(state.driveMapping.scrivxFileId),
-          client.downloadFileText(state.driveMapping.scrivxFileId),
-        ]);
+      const [remoteFileLoaded, remoteScrivxLoaded] = await Promise.all([
+        fetchRemoteFile(conflict.fileId),
+        fetchRemoteFile(scrivxFileRef),
+      ]);
+      const remoteFileMeta = {
+        id: remoteFileLoaded.id,
+        modifiedTime: remoteFileLoaded.modifiedTime,
+      };
+      const remoteFileText = remoteFileLoaded.text;
+      const remoteScrivxMeta = {
+        id: remoteScrivxLoaded.id,
+        modifiedTime: remoteScrivxLoaded.modifiedTime,
+      };
+      const remoteScrivxXml = remoteScrivxLoaded.text;
 
       const restoredOrigDoc = { ...mobileDoc };
       const restoredOrigRaw = { ...mobileRaw };
@@ -1951,7 +2699,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         __scrivx__: {
           key: '__scrivx__',
           kind: 'scrivx',
-          fileId: state.driveMapping.scrivxFileId,
+          fileId: scrivxFileRef,
           serverModifiedTime: remoteScrivxMeta.modifiedTime,
           localModifiedTime: nowIso,
           dirty: true,
@@ -2011,10 +2759,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     }
 
     // If conflict was directly on .scrivx: pull remote .scrivx, fork currently selected/dirty sheet onto it
-    const [remoteScrivxMeta, remoteScrivxXml] = await Promise.all([
-      client.getFileMetadata(conflict.fileId),
-      client.downloadFileText(conflict.fileId),
-    ]);
+    const remoteScrivxLoaded = await fetchRemoteFile(conflict.fileId);
+    const remoteScrivxMeta = {
+      id: remoteScrivxLoaded.id,
+      modifiedTime: remoteScrivxLoaded.modifiedTime,
+    };
+    const remoteScrivxXml = remoteScrivxLoaded.text;
     const remoteBinder = parseScrivx(remoteScrivxXml);
     const activeUuid = state.selectedSheetId;
     let mergedXml = remoteScrivxXml;
@@ -2249,7 +2999,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const nextSyncItems = markSyncItemDirty(state.syncItems, {
       key: '__scrivx__',
       kind: 'scrivx',
-      fileId: state.driveMapping?.scrivxFileId,
+      fileId: resolveScrivxFileRef(state),
       requiresBackup: true,
     });
 
@@ -2282,7 +3032,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const nextSyncItems = markSyncItemDirty(state.syncItems, {
       key: '__scrivx__',
       kind: 'scrivx',
-      fileId: state.driveMapping?.scrivxFileId,
+      fileId: resolveScrivxFileRef(state),
       requiresBackup: true,
     });
 
@@ -2328,7 +3078,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     let nextSyncItems = markSyncItemDirty(state.syncItems, {
       key: '__scrivx__',
       kind: 'scrivx',
-      fileId: state.driveMapping?.scrivxFileId,
+      fileId: resolveScrivxFileRef(state),
       requiresBackup: true,
     });
     nextSyncItems = markSyncItemDirty(nextSyncItems, {
@@ -2379,7 +3129,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const nextSyncItems = markSyncItemDirty(state.syncItems, {
       key: '__scrivx__',
       kind: 'scrivx',
-      fileId: state.driveMapping?.scrivxFileId,
+      fileId: resolveScrivxFileRef(state),
       requiresBackup: true,
     });
 
@@ -2406,7 +3156,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const nextSyncItems = markSyncItemDirty(state.syncItems, {
       key: '__scrivx__',
       kind: 'scrivx',
-      fileId: state.driveMapping?.scrivxFileId,
+      fileId: resolveScrivxFileRef(state),
       requiresBackup: true,
     });
 
@@ -2480,6 +3230,27 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           )
         );
       }
+    } else if (
+      permanentlyRemovedUuids.length > 0 &&
+      state.storageKind === 'dropbox' &&
+      state.dropboxMapping &&
+      state.dropboxStatus.connected &&
+      state.dropboxStatus.isOnline &&
+      state.settings.autoSaveEnabled
+    ) {
+      const dbxClient = get().getDropboxClient();
+      if (dbxClient) {
+        const dbxProvider = new DropboxStorageProvider(
+          dbxClient,
+          state.dropboxMapping
+        );
+        const projRoot = state.dropboxMapping.projectRoot;
+        void Promise.all(
+          permanentlyRemovedUuids.map((id) =>
+            dbxProvider.deleteDoc(projRoot, id).catch(() => undefined)
+          )
+        );
+      }
     }
 
     get().persistSnapshot();
@@ -2492,7 +3263,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const nextSyncItems = markSyncItemDirty(state.syncItems, {
       key: '__scrivx__',
       kind: 'scrivx',
-      fileId: state.driveMapping?.scrivxFileId,
+      fileId: resolveScrivxFileRef(state),
       requiresBackup: true,
     });
 
@@ -2520,7 +3291,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const nextSyncItems = markSyncItemDirty(state.syncItems, {
       key: '__scrivx__',
       kind: 'scrivx',
-      fileId: state.driveMapping?.scrivxFileId,
+      fileId: resolveScrivxFileRef(state),
       requiresBackup: true,
     });
 
@@ -2578,6 +3349,27 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           )
         );
       }
+    } else if (
+      permanentlyRemovedUuids.length > 0 &&
+      state.storageKind === 'dropbox' &&
+      state.dropboxMapping &&
+      state.dropboxStatus.connected &&
+      state.dropboxStatus.isOnline &&
+      state.settings.autoSaveEnabled
+    ) {
+      const dbxClient = get().getDropboxClient();
+      if (dbxClient) {
+        const dbxProvider = new DropboxStorageProvider(
+          dbxClient,
+          state.dropboxMapping
+        );
+        const projRoot = state.dropboxMapping.projectRoot;
+        void Promise.all(
+          permanentlyRemovedUuids.map((id) =>
+            dbxProvider.deleteDoc(projRoot, id).catch(() => undefined)
+          )
+        );
+      }
     }
 
     get().persistSnapshot();
@@ -2607,12 +3399,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         key: `${upperUuid}:content`,
         kind: 'content',
         uuid: upperUuid,
-        fileId: state.driveMapping?.dataFoldersByUuid[upperUuid]?.contentFileId,
+        fileId: resolveDocFileRef(state, upperUuid, 'content'),
       });
       nextSyncItems = markSyncItemDirty(nextSyncItems, {
         key: '__scrivx__',
         kind: 'scrivx',
-        fileId: state.driveMapping?.scrivxFileId,
+        fileId: resolveScrivxFileRef(state),
         requiresBackup: false,
       });
 
@@ -2663,13 +3455,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         key: `${upperUuid}:synopsis`,
         kind: 'synopsis',
         uuid: upperUuid,
-        fileId:
-          state.driveMapping?.dataFoldersByUuid[upperUuid]?.synopsisFileId,
+        fileId: resolveDocFileRef(state, upperUuid, 'synopsis'),
       });
       nextSyncItems = markSyncItemDirty(nextSyncItems, {
         key: '__scrivx__',
         kind: 'scrivx',
-        fileId: state.driveMapping?.scrivxFileId,
+        fileId: resolveScrivxFileRef(state),
         requiresBackup: false,
       });
 
@@ -2719,12 +3510,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         key: `${upperUuid}:notes`,
         kind: 'notes',
         uuid: upperUuid,
-        fileId: state.driveMapping?.dataFoldersByUuid[upperUuid]?.notesFileId,
+        fileId: resolveDocFileRef(state, upperUuid, 'notes'),
       });
       nextSyncItems = markSyncItemDirty(nextSyncItems, {
         key: '__scrivx__',
         kind: 'scrivx',
-        fileId: state.driveMapping?.scrivxFileId,
+        fileId: resolveScrivxFileRef(state),
         requiresBackup: false,
       });
 

@@ -947,6 +947,7 @@ export class InMemoryLocalFsBackend implements LocalFsBackend {
   }
 
   private ensureAncestors(normDir: string): void {
+    const hasLeadingSlash = normDir.startsWith('/');
     const parts = normDir.split('/');
     let cur = '';
     for (const part of parts) {
@@ -954,7 +955,7 @@ export class InMemoryLocalFsBackend implements LocalFsBackend {
         cur = '';
         continue;
       }
-      cur = cur ? `${cur}/${part}` : part;
+      cur = cur ? `${cur}/${part}` : hasLeadingSlash ? `/${part}` : part;
       this.dirs.add(cur);
     }
   }

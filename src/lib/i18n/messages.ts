@@ -38,15 +38,22 @@ export interface AppMessages {
     localMode: string;
     driveConnected: string;
     driveDisconnectedOpen: string;
+    dropboxConnected: string;
+    dropboxDisconnectedOpen: string;
     workingOffline: (dirtyCount: number) => string;
     localScrivBadge: string;
     cloudBadge: string;
+    googleDriveBadge: string;
+    dropboxBadge: string;
     binderTreeAria: string;
     projectStorage: string;
     cloudProjectSection: string;
     driveScrivListFallback: string;
+    dropboxScrivListFallback: string;
     continueWithGoogle: string;
+    continueWithDropbox: string;
     googleLoginFailed: string;
+    dropboxLoginFailed: string;
     localProjectSection: string;
     openLocalScrivButton: string;
     openLocalFailed: string;
@@ -124,6 +131,7 @@ export interface AppMessages {
       offlineDirty: (dirty: number) => string;
       offlineClean: string;
       syncingDrive: string;
+      syncingDropbox: string;
       drivePendingAuto: (dirty: number, sec: number) => string;
       drivePendingManual: (dirty: number) => string;
       syncErrorRetry: string;
@@ -255,6 +263,14 @@ export interface AppMessages {
       browserAuthStartedNotice: string;
       oauthOpenFailed: string;
       loggedOutNotice: string;
+      dropboxConnectedFallback: string;
+      noDropboxConnected: string;
+      dropboxStatusConnected: (dirty: number) => string;
+      dropboxStatusDisconnected: string;
+      continueWithDropbox: string;
+      dropboxBrowserAuthStartedNotice: string;
+      dropboxOauthOpenFailed: string;
+      dropboxLoggedOutNotice: string;
       openExplorerSwitchButton: string;
       localSectionTitle: string;
       localOpenedPath: (path: string) => string;
@@ -280,12 +296,19 @@ export interface AppMessages {
     internalStoragePrefix: string;
     myDrive: string;
     sharedWithMe: string;
+    dropboxRoot: string;
     connectGoogleFirstError: string;
+    connectDropboxFirstError: string;
     loadFoldersFailedError: string;
+    loadDropboxFoldersFailedError: string;
     createFolderFailedError: string;
+    createDropboxFolderFailedError: string;
     missingBuildAuthKeyNotice: string;
+    missingDropboxAppKeyNotice: string;
     enterClientIdError: string;
+    enterDropboxAppKeyError: string;
     openOAuthFailedError: string;
+    openDropboxOAuthFailedError: string;
     openCloudProjectFailedError: string;
     openLocalFolderFailedError: string;
     reopenRecentLocalFailedError: string;
@@ -297,20 +320,33 @@ export interface AppMessages {
     closeAria: string;
     connectGoogleCardTitle: string;
     connectGoogleCardDesc: string;
+    connectDropboxCardTitle: string;
+    connectDropboxCardDesc: string;
     cloudActiveBadge: string;
+    dropboxActiveBadge: string;
     googleAccountConnected: string;
     googleAccountDisconnected: string;
+    dropboxAccountConnected: string;
+    dropboxAccountDisconnected: string;
     pkceActiveHint: string;
     systemBrowserLoginHint: string;
     waitingBrowserAuth: string;
     continueWithGoogle: string;
+    continueWithDropbox: string;
     closeDriveFolderPicker: string;
     openDriveFolderPicker: string;
+    closeDropboxFolderPicker: string;
+    openDropboxFolderPicker: string;
     closeAuthKeyInput: string;
     openAuthKeyInput: string;
+    closeDropboxAppKeyInput: string;
+    openDropboxAppKeyInput: string;
     authKeySetupGuidePrefix: string;
     authKeySetupGuideStrong: string;
     authKeySetupGuideSuffix: string;
+    dropboxAppKeyGuide: string;
+    dropboxAppKeyPlaceholder: string;
+    dropboxAppKeyAria: string;
     clientIdPlaceholder: string;
     clientIdAria: string;
     clientSecretPlaceholder: string;
@@ -329,6 +365,9 @@ export interface AppMessages {
     cloudScrivListHeading: string;
     connectToViewScrivHint: string;
     noAutoScrivFoundHint: string;
+    dropboxScrivListHeading: string;
+    connectDropboxToViewScrivHint: string;
+    noAutoDropboxScrivFoundHint: string;
     localCardTitle: string;
     localCardDesc: string;
     localActiveBadge: string;
@@ -344,6 +383,7 @@ export interface AppMessages {
     removeFromRecentAria: (name: string) => string;
     activeLocalAdapterLabel: string;
     activeDriveAdapterLabel: string;
+    activeDropboxAdapterLabel: string;
     localPathLabel: (path: string) => string;
     mappedUuidCountLabel: (count: number) => string;
     latestAutoBackupLabel: (name: string) => string;
@@ -356,6 +396,7 @@ export interface AppMessages {
     latestCloudTime: string;
     myLocalTime: string;
     explanation: string;
+    explanationDropbox: string;
     splitSaveTitle: string;
     splitSaveDesc: string;
     overwriteMobileTitle: string;
@@ -401,20 +442,27 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       expandSubfolders: '하위 폴더 펼치기',
       folderMenu: '폴더 메뉴',
       switchProjectTitle:
-        '프로젝트 전환 (Google Drive 클라우드 / 내 기기 로컬 폴더)',
+        '프로젝트 전환 (Google Drive / Dropbox / 내 기기 로컬 폴더)',
       localMode: '내 기기 로컬 모드',
       driveConnected: 'Google Drive 연결됨',
       driveDisconnectedOpen: 'Google Drive 미연결 · 프로젝트 열기',
+      dropboxConnected: 'Dropbox 연결됨',
+      dropboxDisconnectedOpen: 'Dropbox 미연결 · 프로젝트 열기',
       workingOffline: (dirty) =>
         `오프라인 작업 중${dirty > 0 ? ` (대기 ${dirty}건)` : ''}`,
       localScrivBadge: '로컬 .scriv',
       cloudBadge: '클라우드',
+      googleDriveBadge: 'Google Drive',
+      dropboxBadge: 'Dropbox',
       binderTreeAria: '바인더 폴더 트리',
       projectStorage: '프로젝트 저장소',
-      cloudProjectSection: '클라우드(Google Drive) 프로젝트',
+      cloudProjectSection: '클라우드 프로젝트',
       driveScrivListFallback: 'Google Drive .scriv 목록',
+      dropboxScrivListFallback: 'Dropbox .scriv 목록',
       continueWithGoogle: 'Google 계정으로 계속하기',
+      continueWithDropbox: 'Dropbox 계정으로 계속하기',
       googleLoginFailed: 'Google 로그인 실행 실패',
+      dropboxLoginFailed: 'Dropbox 로그인 실행 실패',
       localProjectSection: '내 기기(로컬) 프로젝트',
       openLocalScrivButton: '+ 기기에서 .scriv 폴더 열기',
       openLocalFailed: '로컬 .scriv 폴더를 열지 못했습니다.',
@@ -503,6 +551,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
           `오프라인 작업 중 · 변경 ${dirty}건 IndexedDB 대기열 보관됨`,
         offlineClean: '오프라인 작업 중 · IndexedDB 로컬 우선 모드',
         syncingDrive: '동기화 진행 중... (Google Drive 업로드)',
+        syncingDropbox: '동기화 진행 중... (Dropbox 업로드)',
         drivePendingAuto: (dirty, sec) =>
           `변경사항 ${dirty}건 대기 중 · ${sec}초마다 자동 동기화 (클릭하여 즉시 저장)`,
         drivePendingManual: (dirty) =>
@@ -662,6 +711,17 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
           '시스템 기본 브라우저에서 Google 계정 승인을 진행해 주세요.',
         oauthOpenFailed: 'Google OAuth 로그인 창을 열지 못했습니다.',
         loggedOutNotice: 'Google Drive 연결이 로그아웃되었습니다.',
+        dropboxConnectedFallback: 'Dropbox 계정 연결됨',
+        noDropboxConnected: '연결된 Dropbox 계정 없음',
+        dropboxStatusConnected: (dirty) =>
+          `Dropbox OAuth 2.0 (PKCE) 연결됨 · 대기 중인 변경 ${dirty}건`,
+        dropboxStatusDisconnected:
+          'Dropbox 계정을 연결하여 스크리브너 .scriv 프로젝트를 불러오세요',
+        continueWithDropbox: 'Dropbox 계정으로 계속하기',
+        dropboxBrowserAuthStartedNotice:
+          '시스템 기본 브라우저에서 Dropbox 계정 승인을 진행해 주세요.',
+        dropboxOauthOpenFailed: 'Dropbox OAuth 로그인 창을 열지 못했습니다.',
+        dropboxLoggedOutNotice: 'Dropbox 연결이 로그아웃되었습니다.',
         openExplorerSwitchButton: 'Scrivener 프로젝트 열기 · 저장소 전환',
         localSectionTitle: '내 기기(로컬) .scriv 폴더 직접 연동',
         localOpenedPath: (path) => `열린 경로: ${path}`,
@@ -692,13 +752,21 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       internalStoragePrefix: '내부 저장소',
       myDrive: '내 드라이브',
       sharedWithMe: '공유 문서함',
+      dropboxRoot: '내 Dropbox',
       connectGoogleFirstError: '먼저 Google 계정에 연결해 주세요.',
+      connectDropboxFirstError: '먼저 Dropbox 계정에 연결해 주세요.',
       loadFoldersFailedError: 'Google Drive 폴더 목록을 불러오지 못했습니다.',
+      loadDropboxFoldersFailedError: 'Dropbox 폴더 목록을 불러오지 못했습니다.',
       createFolderFailedError: 'Google Drive에 새 폴더를 만들지 못했습니다.',
+      createDropboxFolderFailedError: 'Dropbox에 새 폴더를 만들지 못했습니다.',
       missingBuildAuthKeyNotice:
         'APK 빌드 시 인증 키(GitHub Secrets)가 포함되지 않았습니다. 아래에 Google Cloud 데스크톱 앱 클라이언트 ID와 보안 비밀번호를 한 번만 입력하면 기기에 저장되어 바로 로그인 창이 열립니다.',
+      missingDropboxAppKeyNotice:
+        'VITE_DROPBOX_APP_KEY가 설정되지 않았습니다. 아래에 Dropbox App Console에서 발급받은 App Key를 한 번만 입력하면 기기에 저장되어 PKCE 로그인 창이 바로 열립니다.',
       enterClientIdError: '클라이언트 ID를 입력해 주세요.',
+      enterDropboxAppKeyError: 'Dropbox App Key를 입력해 주세요.',
       openOAuthFailedError: 'Google OAuth 로그인 창을 열지 못했습니다.',
+      openDropboxOAuthFailedError: 'Dropbox OAuth 로그인 창을 열지 못했습니다.',
       openCloudProjectFailedError: '클라우드 프로젝트 열기에 실패했습니다.',
       openLocalFolderFailedError: '기기 내부 .scriv 폴더를 열지 못했습니다.',
       reopenRecentLocalFailedError:
@@ -710,26 +778,41 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       dialogAria: '프로젝트 열기 및 저장소 전환',
       headerTitle: 'Scrivener 프로젝트 열기 · 저장소 선택',
       headerSubtitle:
-        'Google Drive 클라우드 폴더 선택 또는 내 기기 내부 폴더 직접 열기',
+        'Google Drive · Dropbox 클라우드 연동 또는 내 기기 내부 폴더 직접 열기',
       closeAria: '프로젝트 탐색기 닫기',
       connectGoogleCardTitle: 'Google Drive 연결하기',
       connectGoogleCardDesc:
         '원클릭 OAuth 로그인 · 클라우드 폴더 직접 탐색 및 열기',
+      connectDropboxCardTitle: 'Dropbox 연결하기',
+      connectDropboxCardDesc:
+        'OAuth 2.0 PKCE 직결 연동 · 스크리브너 표준 .scriv 동기화',
       cloudActiveBadge: '클라우드 활성',
+      dropboxActiveBadge: 'Dropbox 활성',
       googleAccountConnected: 'Google 계정 연결됨',
       googleAccountDisconnected: 'Google 계정 미연결',
+      dropboxAccountConnected: 'Dropbox 계정 연결됨',
+      dropboxAccountDisconnected: 'Dropbox 계정 미연결',
       pkceActiveHint: 'OAuth 2.0 PKCE + 자동 토큰 갱신(Silent Refresh) 활성',
       systemBrowserLoginHint: '시스템 기본 브라우저로 안전하게 로그인합니다',
       waitingBrowserAuth: '브라우저 승인 대기 중...',
       continueWithGoogle: 'Google 계정으로 계속하기',
+      continueWithDropbox: 'Dropbox 계정으로 계속하기',
       closeDriveFolderPicker: '드라이브 폴더 탐색기 닫기',
       openDriveFolderPicker: '+ 드라이브에서 폴더 직접 선택',
+      closeDropboxFolderPicker: 'Dropbox 폴더 탐색기 닫기',
+      openDropboxFolderPicker: '+ Dropbox에서 폴더 직접 선택',
       closeAuthKeyInput: '인증 키 입력란 닫기',
       openAuthKeyInput: '인증 키 직접 입력 · 변경',
+      closeDropboxAppKeyInput: 'Dropbox App Key 입력란 닫기',
+      openDropboxAppKeyInput: 'Dropbox App Key 직접 입력 · 변경',
       authKeySetupGuidePrefix: 'Google Cloud Console에서 발급한 ',
       authKeySetupGuideStrong: '데스크톱 앱',
       authKeySetupGuideSuffix:
         ' 유형의 클라이언트 ID와 보안 비밀번호를 입력하면 기기에 영구 저장됩니다.',
+      dropboxAppKeyGuide:
+        'Dropbox App Console에서 발급한 App Key를 입력하면 별도 백엔드 없이 OAuth 2.0 PKCE로 안전하게 연동됩니다.',
+      dropboxAppKeyPlaceholder: 'Dropbox App Key 입력 (예: abcd1234efgh567)',
+      dropboxAppKeyAria: 'Dropbox App Key',
       clientIdPlaceholder: '클라이언트 ID 붙여넣기 (예: 1234567890-abcdef...)',
       clientIdAria: '클라우드 클라이언트 ID',
       clientSecretPlaceholder: '보안 비밀번호 (예: GOCSPX-...)',
@@ -753,6 +836,11 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         '위 버튼을 눌러 Google 계정을 연결하면 내 드라이브의 .scriv 프로젝트가 표시되며, 원하는 폴더를 직접 선택할 수도 있습니다.',
       noAutoScrivFoundHint:
         '자동 검색된 .scriv 프로젝트가 없습니다. 위의 [+ 드라이브에서 폴더 직접 선택]으로 원하는 폴더를 열어보세요.',
+      dropboxScrivListHeading: 'Dropbox .scriv 목록',
+      connectDropboxToViewScrivHint:
+        '위 버튼을 눌러 Dropbox 계정을 연결하면 .scriv 프로젝트 목록이 표시되며, 원하는 폴더를 직접 탐색하여 열 수도 있습니다.',
+      noAutoDropboxScrivFoundHint:
+        '자동 검색된 .scriv 프로젝트가 없습니다. 위의 [+ Dropbox에서 폴더 직접 선택]으로 원하는 폴더를 열어보세요.',
       localCardTitle: '기기 내부의 .scriv 폴더 열기',
       localCardDesc: '로그인 없이 기기 폴더 선택 모드로 즉시 작업 시작',
       localActiveBadge: '로컬 활성',
@@ -772,6 +860,8 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         '활성 로컬 파일시스템 어댑터 (LocalFileSystemStorageProvider)',
       activeDriveAdapterLabel:
         '활성 Google Drive 어댑터 (GoogleDriveStorageProvider & Sync Guard)',
+      activeDropboxAdapterLabel:
+        '활성 Dropbox 어댑터 (DropboxStorageProvider & Sync Guard)',
       localPathLabel: (path) => `로컬 경로: ${path}`,
       mappedUuidCountLabel: (count) => `매핑된 UUID 폴더: ${count}개`,
       latestAutoBackupLabel: (name) => `최근 자동 백업: _backup_scrivx/${name}`,
@@ -785,6 +875,8 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       myLocalTime: '내 로컬 수정 시간',
       explanation:
         '앱에서 문서를 불러온 이후 Google Drive의 파일이 다른 기기(예: Windows PC용 Scrivener)에서 수정되었습니다. 처리 방식을 선택해 주세요.',
+      explanationDropbox:
+        '앱에서 문서를 불러온 이후 Dropbox의 파일이 다른 기기(예: Windows/Mac용 Scrivener)에서 수정되었습니다. 처리 방식을 선택해 주세요.',
       splitSaveTitle: '안전하게 새 파일로 분리 저장 (권장)',
       splitSaveDesc:
         '바인더의 동일 위치에 “원래제목 (모바일 사본_날짜)” 새 문서(새 UUID)를 생성하여 PC 원고와 모바일 원고를 둘 다 100% 보존합니다.',
@@ -838,20 +930,27 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       expandSubfolders: 'Expand subfolders',
       folderMenu: 'Folder menu',
       switchProjectTitle:
-        'Switch project (Google Drive Cloud / On-Device Local Folder)',
+        'Switch project (Google Drive / Dropbox / On-Device Local Folder)',
       localMode: 'On-Device Local Mode',
       driveConnected: 'Google Drive Connected',
       driveDisconnectedOpen: 'Google Drive Disconnected · Open Project',
+      dropboxConnected: 'Dropbox Connected',
+      dropboxDisconnectedOpen: 'Dropbox Disconnected · Open Project',
       workingOffline: (dirty) =>
         `Working Offline${dirty > 0 ? ` (${dirty} pending)` : ''}`,
       localScrivBadge: 'Local .scriv',
       cloudBadge: 'Cloud',
+      googleDriveBadge: 'Google Drive',
+      dropboxBadge: 'Dropbox',
       binderTreeAria: 'Binder folder tree',
       projectStorage: 'Project Storage',
-      cloudProjectSection: 'Cloud (Google Drive) Project',
+      cloudProjectSection: 'Cloud Projects',
       driveScrivListFallback: 'Google Drive .scriv Projects',
+      dropboxScrivListFallback: 'Dropbox .scriv Projects',
       continueWithGoogle: 'Continue with Google',
+      continueWithDropbox: 'Continue with Dropbox',
       googleLoginFailed: 'Failed to launch Google sign-in.',
+      dropboxLoginFailed: 'Failed to launch Dropbox sign-in.',
       localProjectSection: 'On-Device (Local) Project',
       openLocalScrivButton: '+ Open .scriv Folder on Device',
       openLocalFailed: 'Failed to open local .scriv folder.',
@@ -942,6 +1041,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
           `Working offline · ${dirty} change(s) queued in IndexedDB`,
         offlineClean: 'Working offline · Local-first IndexedDB mode',
         syncingDrive: 'Syncing with Google Drive...',
+        syncingDropbox: 'Syncing with Dropbox...',
         drivePendingAuto: (dirty, sec) =>
           `${dirty} pending change(s) · Auto-sync every ${sec}s (tap to sync now)`,
         drivePendingManual: (dirty) =>
@@ -1103,6 +1203,17 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
           'Please complete Google account authorization in your system browser.',
         oauthOpenFailed: 'Failed to open Google OAuth sign-in window.',
         loggedOutNotice: 'Signed out from Google Drive.',
+        dropboxConnectedFallback: 'Dropbox Account Connected',
+        noDropboxConnected: 'No Dropbox Account Connected',
+        dropboxStatusConnected: (dirty) =>
+          `Dropbox OAuth 2.0 (PKCE) connected · ${dirty} pending change(s)`,
+        dropboxStatusDisconnected:
+          'Connect your Dropbox account to open Scrivener .scriv projects',
+        continueWithDropbox: 'Continue with Dropbox',
+        dropboxBrowserAuthStartedNotice:
+          'Please complete Dropbox account authorization in your system browser.',
+        dropboxOauthOpenFailed: 'Failed to open Dropbox OAuth sign-in window.',
+        dropboxLoggedOutNotice: 'Signed out from Dropbox.',
         openExplorerSwitchButton: 'Open Scrivener Project · Switch Storage',
         localSectionTitle: 'On-Device Local .scriv Folder',
         localOpenedPath: (path) => `Open path: ${path}`,
@@ -1133,13 +1244,21 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       internalStoragePrefix: 'Internal Storage',
       myDrive: 'My Drive',
       sharedWithMe: 'Shared with me',
+      dropboxRoot: 'My Dropbox',
       connectGoogleFirstError: 'Please sign in with Google first.',
+      connectDropboxFirstError: 'Please sign in with Dropbox first.',
       loadFoldersFailedError: 'Failed to load Google Drive folders.',
+      loadDropboxFoldersFailedError: 'Failed to load Dropbox folders.',
       createFolderFailedError: 'Failed to create folder in Google Drive.',
+      createDropboxFolderFailedError: 'Failed to create folder in Dropbox.',
       missingBuildAuthKeyNotice:
         'OAuth credentials were not bundled at build time. Enter your Google Cloud Desktop App Client ID and Secret once below to save them on this device and sign in.',
+      missingDropboxAppKeyNotice:
+        'VITE_DROPBOX_APP_KEY is not configured. Enter your Dropbox App Console App Key once below to save it on this device and sign in with PKCE.',
       enterClientIdError: 'Please enter a Client ID.',
+      enterDropboxAppKeyError: 'Please enter a Dropbox App Key.',
       openOAuthFailedError: 'Failed to open Google OAuth sign-in window.',
+      openDropboxOAuthFailedError: 'Failed to open Dropbox OAuth sign-in window.',
       openCloudProjectFailedError: 'Failed to open cloud project.',
       openLocalFolderFailedError: 'Failed to open local .scriv folder.',
       reopenRecentLocalFailedError: 'Failed to reopen recent local project.',
@@ -1150,26 +1269,41 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       dialogAria: 'Open project and switch storage',
       headerTitle: 'Open Scrivener Project · Select Storage',
       headerSubtitle:
-        'Browse Google Drive cloud folders or open a local folder on your device',
+        'Connect Google Drive or Dropbox cloud folders, or open a local folder on your device',
       closeAria: 'Close project explorer',
       connectGoogleCardTitle: 'Connect Google Drive',
       connectGoogleCardDesc:
         'One-click OAuth sign-in · Browse & open cloud folders directly',
+      connectDropboxCardTitle: 'Connect Dropbox',
+      connectDropboxCardDesc:
+        'Direct OAuth 2.0 PKCE sync · Scrivener standard .scriv cloud',
       cloudActiveBadge: 'Cloud Active',
+      dropboxActiveBadge: 'Dropbox Active',
       googleAccountConnected: 'Google Account Connected',
       googleAccountDisconnected: 'Not Signed In',
+      dropboxAccountConnected: 'Dropbox Account Connected',
+      dropboxAccountDisconnected: 'Not Signed In',
       pkceActiveHint: 'OAuth 2.0 PKCE + Silent Token Refresh active',
       systemBrowserLoginHint: 'Signs in securely via your system browser',
       waitingBrowserAuth: 'Waiting for browser authorization...',
       continueWithGoogle: 'Continue with Google',
+      continueWithDropbox: 'Continue with Dropbox',
       closeDriveFolderPicker: 'Close Drive Folder Browser',
       openDriveFolderPicker: '+ Browse & Select Folder in Drive',
+      closeDropboxFolderPicker: 'Close Dropbox Folder Browser',
+      openDropboxFolderPicker: '+ Browse & Select Folder in Dropbox',
       closeAuthKeyInput: 'Hide OAuth Credentials Form',
       openAuthKeyInput: 'Enter / Change OAuth Credentials',
+      closeDropboxAppKeyInput: 'Hide Dropbox App Key Form',
+      openDropboxAppKeyInput: 'Enter / Change Dropbox App Key',
       authKeySetupGuidePrefix: 'Enter your Google Cloud Console ',
       authKeySetupGuideStrong: 'Desktop App',
       authKeySetupGuideSuffix:
         ' Client ID and Client Secret to save them on this device.',
+      dropboxAppKeyGuide:
+        'Enter your Dropbox App Console App Key to connect directly via OAuth 2.0 PKCE without a backend server.',
+      dropboxAppKeyPlaceholder: 'Enter Dropbox App Key (e.g. abcd1234efgh567)',
+      dropboxAppKeyAria: 'Dropbox App Key',
       clientIdPlaceholder: 'Paste Client ID (e.g. 1234567890-abcdef...)',
       clientIdAria: 'Cloud Client ID',
       clientSecretPlaceholder: 'Client Secret (e.g. GOCSPX-...)',
@@ -1193,6 +1327,11 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         'Sign in with Google above to list .scriv projects in your Drive or browse any folder directly.',
       noAutoScrivFoundHint:
         'No .scriv folders auto-detected. Use [+ Browse & Select Folder in Drive] above to choose any folder.',
+      dropboxScrivListHeading: 'Dropbox .scriv Projects',
+      connectDropboxToViewScrivHint:
+        'Sign in with Dropbox above to list .scriv projects or browse any folder directly.',
+      noAutoDropboxScrivFoundHint:
+        'No .scriv folders auto-detected. Use [+ Browse & Select Folder in Dropbox] above to choose any folder.',
       localCardTitle: 'Open Local .scriv Folder on Device',
       localCardDesc:
         'Start writing immediately using native folder selection without signing in',
@@ -1213,6 +1352,8 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         'Active Local Filesystem Adapter (LocalFileSystemStorageProvider)',
       activeDriveAdapterLabel:
         'Active Google Drive Adapter (GoogleDriveStorageProvider & Sync Guard)',
+      activeDropboxAdapterLabel:
+        'Active Dropbox Adapter (DropboxStorageProvider & Sync Guard)',
       localPathLabel: (path) => `Local path: ${path}`,
       mappedUuidCountLabel: (count) => `Mapped UUID folders: ${count}`,
       latestAutoBackupLabel: (name) =>
@@ -1227,6 +1368,8 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       myLocalTime: 'My Local Edit Timestamp',
       explanation:
         'This file on Google Drive was modified on another device (e.g. Scrivener on PC) after you opened it. Choose how to resolve this conflict.',
+      explanationDropbox:
+        'This file on Dropbox was modified on another device (e.g. Scrivener on PC/Mac) after you opened it. Choose how to resolve this conflict.',
       splitSaveTitle: 'Save Safely as Separate Copy (Recommended)',
       splitSaveDesc:
         'Creates a new sheet “Title (Mobile Copy_Date)” with a new UUID in the same Binder folder so both PC and mobile versions are 100% preserved.',

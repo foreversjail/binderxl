@@ -15,7 +15,7 @@ fn open_external_auth_url(app: AppHandle, url: String) -> Result<(), String> {
     app.opener()
         .open_url(&url, None::<&str>)
         .or_else(|_| app.opener().open_url(&url, Some("inAppBrowser")))
-        .map_err(|e| format!("시스템 브라우저에서 Google 로그인 창을 열지 못했습니다: {e}"))
+        .map_err(|e| format!("시스템 브라우저에서 클라우드 로그인 창을 열지 못했습니다: {e}"))
 }
 
 #[tauri::command]
@@ -108,13 +108,13 @@ fn start_oauth_loopback_listener(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ScrivApp Google Drive 연결 완료</title>
+  <title>ScrivApp 클라우드 계정 연결 완료</title>
 </head>
 <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
   <div style="max-width:380px;margin:24px;padding:32px 28px;border-radius:20px;background:#ffffff;box-shadow:0 10px 30px rgba(15,23,42,0.08);text-align:center;">
     <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;background:#dcfce7;color:#16a34a;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:bold;">✓</div>
-    <h1 style="margin:0 0 8px;font-size:18px;font-weight:700;">Google Drive 연결이 완료되었습니다</h1>
-    <p style="margin:0;font-size:14px;line-height:1.6;color:#475569;">이제 ScrivApp에서 Google Drive의 .scriv 프로젝트를 바로 열 수 있습니다.</p>
+    <h1 style="margin:0 0 8px;font-size:18px;font-weight:700;">클라우드 계정 연결이 완료되었습니다</h1>
+    <p style="margin:0;font-size:14px;line-height:1.6;color:#475569;">이제 ScrivApp에서 클라우드 .scriv 프로젝트를 바로 열 수 있습니다.</p>
     {auto_bounce_script}
   </div>
 </body>

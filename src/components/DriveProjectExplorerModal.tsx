@@ -22,13 +22,25 @@ import {
   loadSavedGoogleClientSecret,
   saveGoogleOAuthCredentials,
 } from '../lib/drive';
+import {
+  DropboxMetadataEntry,
+  isRealDropboxAppKeyConfigured,
+  joinDropboxPath,
+  loadSavedDropboxAppKey,
+  saveDropboxAppKey,
+} from '../lib/dropbox';
 import { getIntlLocaleTag, useI18n } from '../lib/i18n';
 import { DisallowedNonLocalUriError } from '../lib/storage';
 import { useScrivStore } from '../store/useScrivStore';
-import { GoogleDriveLogoIcon } from './LibraryPane';
+import { DropboxLogoIcon, GoogleDriveLogoIcon } from './LibraryPane';
 
 interface DriveCrumb {
   id: string;
+  name: string;
+}
+
+interface DropboxCrumb {
+  path: string;
   name: string;
 }
 
@@ -58,23 +70,42 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const localProjectRoot = useScrivStore((s) => s.localProjectRoot);
   const recentLocalProjects = useScrivStore((s) => s.recentLocalProjects);
   const isOAuthPending = useScrivStore((s) => s.isOAuthPending);
+  const oauthPendingProvider = useScrivStore((s) => s.oauthPendingProvider);
 
   const driveStatus = useScrivStore((s) => s.driveStatus);
   const driveMapping = useScrivStore((s) => s.driveMapping);
+  const dropboxStatus = useScrivStore((s) => s.dropboxStatus);
+  const dropboxMapping = useScrivStore((s) => s.dropboxMapping);
   const lastBackupScrivxName = useScrivStore((s) => s.lastBackupScrivxName);
   const availableDriveProjects = useScrivStore((s) => s.availableDriveProjects);
   const isLoadingDriveProjects = useScrivStore((s) => s.isLoadingDriveProjects);
+  const availableDropboxProjects = useScrivStore(
+    (s) => s.availableDropboxProjects
+  );
+  const isLoadingDropboxProjects = useScrivStore(
+    (s) => s.isLoadingDropboxProjects
+  );
 
   const getDriveClient = useScrivStore((s) => s.getDriveClient);
+  const getDropboxClient = useScrivStore((s) => s.getDropboxClient);
   const startOneClickGoogleLogin = useScrivStore(
     (s) => s.startOneClickGoogleLogin
   );
+  const startOneClickDropboxLogin = useScrivStore(
+    (s) => s.startOneClickDropboxLogin
+  );
   const setOAuthClientId = useScrivStore((s) => s.setOAuthClientId);
+  const setDropboxAppKey = useScrivStore((s) => s.setDropboxAppKey);
   const disconnectGoogleDrive = useScrivStore((s) => s.disconnectGoogleDrive);
+  const disconnectDropbox = useScrivStore((s) => s.disconnectDropbox);
   const refreshDriveProjectList = useScrivStore(
     (s) => s.refreshDriveProjectList
   );
+  const refreshDropboxProjectList = useScrivStore(
+    (s) => s.refreshDropboxProjectList
+  );
   const openDriveProject = useScrivStore((s) => s.openDriveProject);
+  const openDropboxProject = useScrivStore((s) => s.openDropboxProject);
   const pickAndOpenLocalFolder = useScrivStore((s) => s.pickAndOpenLocalFolder);
   const openLocalFolderByPath = useScrivStore((s) => s.openLocalFolderByPath);
   const removeRecentLocalProjectItem = useScrivStore(
@@ -87,6 +118,8 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const [showAuthKeySetup, setShowAuthKeySetup] = useState(false);
   const [authClientIdDraft, setAuthClientIdDraft] = useState('');
   const [authClientSecretDraft, setAuthClientSecretDraft] = useState('');
+  const [showDropboxKeySetup, setShowDropboxKeySetup] = useState(false);
+  const [dropboxAppKeyDraft, setDropboxAppKeyDraft] = useState('');
 
   // Interactive Google Drive Folder Picker State
   const [showDriveFolderPicker, setShowDriveFolderPicker] = useState(false);
@@ -103,6 +136,21 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const [showNewDriveFolderForm, setShowNewDriveFolderForm] = useState(false);
   const [newDriveFolderName, setNewDriveFolderName] = useState('');
   const [isCreatingDriveFolder, setIsCreatingDriveFolder] = useState(false);
+
+  // Interactive Dropbox Folder Picker State
+  const [showDropboxFolderPicker, setShowDropboxFolderPicker] = useState(false);
+  const [dropboxBreadcrumbs, setDropboxBreadcrumbs] = useState<DropboxCrumb[]>([
+    { path: '', name: 'Dropbox' },
+  ]);
+  const [dropboxSubfolders, setDropboxSubfolders] = useState<
+    DropboxMetadataEntry[]
+  >([]);
+  const [isLoadingDropboxSubfolders, setIsLoadingDropboxSubfolders] =
+    useState(false);
+  const [showNewDropboxFolderForm, setShowNewDropboxFolderForm] =
+    useState(false);
+  const [newDropboxFolderName, setNewDropboxFolderName] = useState('');
+  const [isCreatingDropboxFolder, setIsCreatingDropboxFolder] = useState(false);
 
   if (!isOpen) return null;
 
@@ -279,7 +327,178 @@ export const DriveProjectExplorerModal: React.FC = () => {
 
   const handleCancelOAuthPending = () => {
     setActionError(null);
-    useScrivStore.setState({ isOAuthPending: false });
+    useScrivStore.setState({
+      isOAuthPending: false,
+      oauthPendingProvider: null,
+    });
+  };
+
+  const currentDropboxCrumb =
+    dropboxBreadcrumbs[dropboxBreadcrumbs.length - 1] ?? {
+      path: '',
+      name: t.explorer.dropboxRoot,
+    };
+  const isAtDropboxRoot = currentDropboxCrumb.path === '';
+
+  const formatDropboxCrumbName = (crumb: DropboxCrumb): string =>
+    crumb.path === '' ? t.explorer.dropboxRoot : crumb.name;
+
+  const loadDropboxFolderLevel = async (
+    targetCrumb: DropboxCrumb,
+    nextCrumbs: DropboxCrumb[]
+  ) => {
+    const dbxClient = getDropboxClient();
+    if (!dbxClient) {
+      setActionError(t.explorer.connectDropboxFirstError);
+      return;
+    }
+    setActionError(null);
+    setIsLoadingDropboxSubfolders(true);
+    setDropboxBreadcrumbs(nextCrumbs);
+    try {
+      const folders = await dbxClient.listDropboxFolders(targetCrumb.path);
+      setDropboxSubfolders(folders);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : t.explorer.loadDropboxFoldersFailedError
+      );
+    } finally {
+      setIsLoadingDropboxSubfolders(false);
+    }
+  };
+
+  const handleToggleDropboxFolderPicker = async () => {
+    if (showDropboxFolderPicker) {
+      setShowDropboxFolderPicker(false);
+      setShowNewDropboxFolderForm(false);
+      return;
+    }
+    setShowDropboxFolderPicker(true);
+    const rootCrumb: DropboxCrumb = { path: '', name: t.explorer.dropboxRoot };
+    await loadDropboxFolderLevel(rootCrumb, [rootCrumb]);
+  };
+
+  const handleEnterDropboxSubfolder = async (folder: DropboxMetadataEntry) => {
+    const folderPath =
+      folder.path_display || folder.path_lower || `/${folder.name}`;
+    const nextCrumb: DropboxCrumb = {
+      path: folderPath,
+      name: folder.name,
+    };
+    await loadDropboxFolderLevel(nextCrumb, [...dropboxBreadcrumbs, nextCrumb]);
+  };
+
+  const handleStepUpDropboxFolder = async () => {
+    if (dropboxBreadcrumbs.length <= 1) return;
+    const nextCrumbs = dropboxBreadcrumbs.slice(0, -1);
+    const parentCrumb = nextCrumbs[nextCrumbs.length - 1];
+    await loadDropboxFolderLevel(parentCrumb, nextCrumbs);
+  };
+
+  const handleCreateDropboxFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newDropboxFolderName.trim();
+    if (!trimmed) return;
+    const dbxClient = getDropboxClient();
+    if (!dbxClient) return;
+
+    const fullFolderPath = currentDropboxCrumb.path
+      ? joinDropboxPath(currentDropboxCrumb.path, trimmed)
+      : `/${trimmed}`;
+
+    setActionError(null);
+    setIsCreatingDropboxFolder(true);
+    try {
+      const created = await dbxClient.createFolder(fullFolderPath);
+      setNewDropboxFolderName('');
+      setShowNewDropboxFolderForm(false);
+      const createdCrumb: DropboxCrumb = {
+        path: created.path_display || created.path_lower || fullFolderPath,
+        name: created.name,
+      };
+      await loadDropboxFolderLevel(createdCrumb, [
+        ...dropboxBreadcrumbs,
+        createdCrumb,
+      ]);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : t.explorer.createDropboxFolderFailedError
+      );
+    } finally {
+      setIsCreatingDropboxFolder(false);
+    }
+  };
+
+  const openDropboxKeySetupForm = () => {
+    const currentKey = isRealDropboxAppKeyConfigured()
+      ? loadSavedDropboxAppKey()
+      : '';
+    setDropboxAppKeyDraft(currentKey);
+    setShowDropboxKeySetup(true);
+  };
+
+  const handleOneClickDropboxSignIn = async () => {
+    setActionError(null);
+    if (!isRealDropboxAppKeyConfigured()) {
+      openDropboxKeySetupForm();
+      setActionError(t.explorer.missingDropboxAppKeyNotice);
+      return;
+    }
+    try {
+      await startOneClickDropboxLogin();
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : t.explorer.openDropboxOAuthFailedError
+      );
+    }
+  };
+
+  const handleSaveDropboxKeyAndLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionError(null);
+    const trimmedKey = dropboxAppKeyDraft.trim();
+    if (!trimmedKey) {
+      setActionError(t.explorer.enterDropboxAppKeyError);
+      return;
+    }
+    saveDropboxAppKey(trimmedKey);
+    setDropboxAppKey(trimmedKey);
+    setShowDropboxKeySetup(false);
+    try {
+      await startOneClickDropboxLogin({ appKeyOverride: trimmedKey });
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : t.explorer.openDropboxOAuthFailedError
+      );
+    }
+  };
+
+  const handleSelectDropboxProject = async (folder: {
+    pathDisplay: string;
+    name: string;
+  }) => {
+    setActionError(null);
+    setOpeningId(`dbx:${folder.pathDisplay}`);
+    try {
+      await openDropboxProject(folder);
+      setShowDropboxFolderPicker(false);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : t.explorer.openCloudProjectFailedError
+      );
+    } finally {
+      setOpeningId(null);
+    }
   };
 
   const handleSelectCloudProject = async (folder: {
@@ -342,7 +561,11 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const mappedUuidCount = driveMapping
     ? Object.keys(driveMapping.dataFoldersByUuid).length
     : 0;
-  const visibleError = actionError || driveStatus.errorMessage;
+  const mappedDropboxUuidCount = dropboxMapping
+    ? Object.keys(dropboxMapping.dataFilesByUuid).length
+    : 0;
+  const visibleError =
+    actionError || driveStatus.errorMessage || dropboxStatus.errorMessage;
 
   return (
     <div
@@ -361,7 +584,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
         style={{
           paddingBottom: 'var(--safe-area-bottom)',
         }}
-        className="flex max-h-[calc(var(--app-height,100dvh)-1rem)] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:max-h-[90vh] sm:rounded-2xl sm:!pb-0"
+        className="flex max-h-[calc(var(--app-height,100dvh)-1rem)] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:max-h-[90vh] sm:rounded-2xl sm:!pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -396,7 +619,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             {/* ==============================================================
                 CARD 1: [Google Drive 연결하기]
                ============================================================== */}
@@ -474,7 +697,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       <GoogleDriveLogoIcon className="h-3.5 w-3.5" />
                     </span>
                     <span>
-                      {isOAuthPending
+                      {isOAuthPending && oauthPendingProvider === 'gdrive'
                         ? t.explorer.waitingBrowserAuth
                         : t.explorer.continueWithGoogle}
                     </span>
@@ -563,7 +786,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     </form>
                   )}
 
-                  {isOAuthPending && (
+                  {isOAuthPending && oauthPendingProvider === 'gdrive' && (
                     <button
                       type="button"
                       onClick={handleCancelOAuthPending}
@@ -866,7 +1089,453 @@ export const DriveProjectExplorerModal: React.FC = () => {
             </section>
 
             {/* ==============================================================
-                CARD 2: [기기 내부의 .scriv 폴더 열기]
+                CARD 2: [Dropbox 연결하기] (Step 8 Multi-Cloud Storage)
+               ============================================================== */}
+            <section
+              data-testid="launcher-card-dropbox"
+              className={`flex flex-col justify-between rounded-2xl border p-5 transition-all ${
+                storageKind === 'dropbox' &&
+                (dropboxStatus.connected || dropboxMapping)
+                  ? 'border-[#0061FF]/60 bg-[var(--surface-library)] shadow-sm'
+                  : 'border-[var(--divider)] bg-[var(--surface-library)]/70'
+              }`}
+            >
+              <div className="space-y-4">
+                {/* Card Header */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white shadow-sm ring-1 ring-black/5 dark:bg-white/10">
+                      <DropboxLogoIcon className="h-6 w-6" />
+                    </span>
+                    <div>
+                      <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                        {t.explorer.connectDropboxCardTitle}
+                      </h3>
+                      <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
+                        {t.explorer.connectDropboxCardDesc}
+                      </p>
+                    </div>
+                  </div>
+                  {storageKind === 'dropbox' && dropboxStatus.connected && (
+                    <span className="shrink-0 rounded-full bg-[#0061FF]/15 px-2.5 py-0.5 text-[10px] font-semibold text-[#0061FF]">
+                      {t.explorer.dropboxActiveBadge}
+                    </span>
+                  )}
+                </div>
+
+                {/* One-Click PKCE Dropbox Sign-In & Account Status */}
+                <div className="space-y-2.5 rounded-xl border border-[var(--divider)] bg-[var(--surface-editor)] p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                        {dropboxStatus.connected
+                          ? dropboxStatus.email ??
+                            t.explorer.dropboxAccountConnected
+                          : t.explorer.dropboxAccountDisconnected}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                        {dropboxStatus.connected
+                          ? t.explorer.pkceActiveHint
+                          : t.explorer.systemBrowserLoginHint}
+                      </p>
+                    </div>
+
+                    {dropboxStatus.connected && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowDropboxFolderPicker(false);
+                          disconnectDropbox();
+                        }}
+                        className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-black/[0.05] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/[0.09] dark:bg-white/[0.08]"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>{t.common.logout}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isOAuthPending}
+                    onClick={() => void handleOneClickDropboxSignIn()}
+                    className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl bg-[#0061FF] px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
+                  >
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white">
+                      <DropboxLogoIcon className="h-3.5 w-3.5" />
+                    </span>
+                    <span>
+                      {isOAuthPending && oauthPendingProvider === 'dropbox'
+                        ? t.explorer.waitingBrowserAuth
+                        : t.explorer.continueWithDropbox}
+                    </span>
+                  </button>
+
+                  {dropboxStatus.connected && (
+                    <button
+                      type="button"
+                      data-testid="open-dropbox-folder-picker-btn"
+                      onClick={() => void handleToggleDropboxFolderPicker()}
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0061FF]/10 px-4 text-xs font-semibold text-[#0061FF] ring-1 ring-[#0061FF]/30 transition-opacity hover:opacity-90"
+                    >
+                      <FolderOpen className="h-4 w-4 shrink-0" />
+                      <span>
+                        {showDropboxFolderPicker
+                          ? t.explorer.closeDropboxFolderPicker
+                          : t.explorer.openDropboxFolderPicker}
+                      </span>
+                    </button>
+                  )}
+
+                  {!dropboxStatus.connected && !isOAuthPending && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (showDropboxKeySetup) {
+                          setShowDropboxKeySetup(false);
+                        } else {
+                          openDropboxKeySetupForm();
+                        }
+                      }}
+                      className="flex min-h-[32px] w-full items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      <span>
+                        {showDropboxKeySetup
+                          ? t.explorer.closeDropboxAppKeyInput
+                          : t.explorer.openDropboxAppKeyInput}
+                      </span>
+                    </button>
+                  )}
+
+                  {showDropboxKeySetup && (
+                    <form
+                      onSubmit={(e) => void handleSaveDropboxKeyAndLogin(e)}
+                      className="space-y-2 rounded-xl border border-[var(--divider)] bg-[var(--surface-library)] p-3"
+                    >
+                      <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        {t.explorer.dropboxAppKeyGuide}
+                      </p>
+                      <input
+                        type="text"
+                        value={dropboxAppKeyDraft}
+                        onChange={(e) => setDropboxAppKeyDraft(e.target.value)}
+                        placeholder={t.explorer.dropboxAppKeyPlaceholder}
+                        aria-label={t.explorer.dropboxAppKeyAria}
+                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 font-mono text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[#0061FF]"
+                      />
+                      <div className="flex gap-2 pt-0.5">
+                        <button
+                          type="submit"
+                          className="flex min-h-[40px] flex-1 items-center justify-center rounded-lg bg-[#0061FF] px-3 text-xs font-semibold text-white hover:opacity-90"
+                        >
+                          {t.explorer.saveAndOpenLoginButton}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowDropboxKeySetup(false)}
+                          className="flex min-h-[40px] items-center justify-center rounded-lg bg-black/[0.05] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.08]"
+                        >
+                          {t.common.cancel}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {isOAuthPending && oauthPendingProvider === 'dropbox' && (
+                    <button
+                      type="button"
+                      onClick={handleCancelOAuthPending}
+                      className="flex min-h-[34px] w-full items-center justify-center rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+                    >
+                      {t.explorer.cancelOAuthPendingButton}
+                    </button>
+                  )}
+                </div>
+
+                {/* Interactive Dropbox Folder Picker Panel */}
+                {dropboxStatus.connected && showDropboxFolderPicker && (
+                  <div
+                    data-testid="dropbox-folder-picker-panel"
+                    className="space-y-2.5 rounded-xl border border-[#0061FF]/40 bg-[var(--surface-editor)] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#0061FF]">
+                        {t.explorer.dropboxRoot}
+                      </span>
+
+                      <div className="flex items-center gap-1">
+                        {dropboxBreadcrumbs.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleStepUpDropboxFolder()}
+                            aria-label={t.explorer.stepUpAria}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-black/[0.04] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.06]"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                            <span>{t.explorer.stepUpLabel}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowNewDropboxFolderForm((prev) => !prev)
+                          }
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-black/[0.04] px-2 text-[11px] font-medium text-[#0061FF] hover:bg-black/[0.08] dark:bg-white/[0.06]"
+                        >
+                          <FolderPlus className="h-3.5 w-3.5" />
+                          <span>{t.common.newFolder}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Breadcrumb Trail */}
+                    <div className="flex flex-wrap items-center gap-1 rounded-lg bg-black/[0.025] px-2.5 py-1.5 text-[11px] dark:bg-white/[0.03]">
+                      {dropboxBreadcrumbs.map((crumb, idx) => (
+                        <React.Fragment key={`${crumb.path || 'root'}-${idx}`}>
+                          {idx > 0 && (
+                            <ChevronRight className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void loadDropboxFolderLevel(
+                                crumb,
+                                dropboxBreadcrumbs.slice(0, idx + 1)
+                              )
+                            }
+                            className={`max-w-[140px] truncate rounded px-1 py-0.5 text-left font-medium ${
+                              idx === dropboxBreadcrumbs.length - 1
+                                ? 'font-bold text-[var(--text-primary)]'
+                                : 'text-[var(--text-muted)] hover:text-[#0061FF]'
+                            }`}
+                          >
+                            {formatDropboxCrumbName(crumb)}
+                          </button>
+                        </React.Fragment>
+                      ))}
+                    </div>
+
+                    {/* Inline Create New Folder Form */}
+                    {showNewDropboxFolderForm && (
+                      <form
+                        onSubmit={(e) => void handleCreateDropboxFolder(e)}
+                        className="flex gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={newDropboxFolderName}
+                          onChange={(e) =>
+                            setNewDropboxFolderName(e.target.value)
+                          }
+                          placeholder={t.explorer.newFolderPlaceholder}
+                          aria-label={t.explorer.newCloudFolderAria}
+                          className="select-text min-h-[38px] min-w-0 flex-1 rounded-lg bg-[var(--surface-library)] px-2.5 text-xs text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[#0061FF]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={
+                            isCreatingDropboxFolder ||
+                            !newDropboxFolderName.trim()
+                          }
+                          className="min-h-[38px] shrink-0 rounded-lg bg-[#0061FF] px-3 text-xs font-semibold text-white disabled:opacity-50"
+                        >
+                          {isCreatingDropboxFolder
+                            ? t.explorer.creatingFolder
+                            : t.common.create}
+                        </button>
+                      </form>
+                    )}
+
+                    {/* Folder List */}
+                    {isLoadingDropboxSubfolders ? (
+                      <div className="flex items-center justify-center gap-2 py-6 text-xs text-[var(--text-muted)]">
+                        <RefreshCw className="h-4 w-4 animate-spin text-[#0061FF]" />
+                        <span>{t.explorer.loadingFolders}</span>
+                      </div>
+                    ) : dropboxSubfolders.length === 0 ? (
+                      <p className="rounded-lg bg-black/[0.02] px-3 py-4 text-center text-[11px] leading-relaxed text-[var(--text-muted)] dark:bg-white/[0.03]">
+                        {isAtDropboxRoot
+                          ? t.explorer.emptyRootFoldersHint
+                          : t.explorer.emptySubfoldersHint}
+                      </p>
+                    ) : (
+                      <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
+                        {dropboxSubfolders.map((folder) => {
+                          const folderPath =
+                            folder.path_display ||
+                            folder.path_lower ||
+                            `/${folder.name}`;
+                          const isScrivNamed = folder.name
+                            .toLowerCase()
+                            .endsWith('.scriv');
+                          const isOpening =
+                            openingId === `dbx:${folderPath}`;
+
+                          return (
+                            <div
+                              key={folder.path_lower || folderPath}
+                              className="flex min-h-[46px] items-center justify-between gap-1.5 rounded-xl border border-[var(--divider)] bg-[var(--surface-library)]/70 px-2.5 py-1.5"
+                            >
+                              <button
+                                type="button"
+                                disabled={openingId !== null}
+                                onClick={() =>
+                                  void handleEnterDropboxSubfolder(folder)
+                                }
+                                className="flex min-h-[38px] min-w-0 flex-1 items-center gap-2 text-left"
+                              >
+                                <Folder
+                                  className={`h-4 w-4 shrink-0 ${
+                                    isScrivNamed
+                                      ? 'text-[#0061FF]'
+                                      : 'text-[var(--text-muted)]'
+                                  }`}
+                                />
+                                <span className="truncate text-xs font-medium text-[var(--text-primary)]">
+                                  {folder.name}
+                                </span>
+                                <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                              </button>
+
+                              <button
+                                type="button"
+                                data-testid={`select-dropbox-folder-${folder.name}`}
+                                disabled={openingId !== null}
+                                onClick={() =>
+                                  void handleSelectDropboxProject({
+                                    pathDisplay: folderPath,
+                                    name: folder.name,
+                                  })
+                                }
+                                className="flex min-h-[36px] shrink-0 items-center justify-center rounded-lg bg-[#0061FF]/10 px-2.5 text-[11px] font-semibold text-[#0061FF] hover:opacity-90 disabled:opacity-50"
+                              >
+                                {isOpening ? (
+                                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  t.common.select
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {!isAtDropboxRoot && (
+                      <button
+                        type="button"
+                        data-testid="confirm-current-dropbox-folder-btn"
+                        disabled={openingId !== null}
+                        onClick={() =>
+                          void handleSelectDropboxProject({
+                            pathDisplay: currentDropboxCrumb.path,
+                            name: currentDropboxCrumb.name,
+                          })
+                        }
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0061FF] px-3 text-xs font-semibold text-white shadow-sm hover:opacity-90 disabled:opacity-60"
+                      >
+                        <Check className="h-4 w-4 shrink-0" />
+                        <span className="truncate">
+                          {t.explorer.selectCurrentFolderButton(
+                            formatDropboxCrumbName(currentDropboxCrumb)
+                          )}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Dropbox .scriv Folder List */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      {t.explorer.dropboxScrivListHeading}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={
+                        !dropboxStatus.connected || isLoadingDropboxProjects
+                      }
+                      onClick={() => void refreshDropboxProjectList()}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs text-[#0061FF] hover:bg-[#0061FF]/10 disabled:opacity-40"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          isLoadingDropboxProjects ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>{t.common.refresh}</span>
+                    </button>
+                  </div>
+
+                  {!dropboxStatus.connected ? (
+                    <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
+                      {t.explorer.connectDropboxToViewScrivHint}
+                    </p>
+                  ) : availableDropboxProjects.length === 0 &&
+                    !isLoadingDropboxProjects ? (
+                    <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
+                      {t.explorer.noAutoDropboxScrivFoundHint}
+                    </p>
+                  ) : (
+                    <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
+                      {availableDropboxProjects.map((proj) => {
+                        const isCurrent =
+                          storageKind === 'dropbox' &&
+                          dropboxMapping?.projectRoot.toLowerCase() ===
+                            proj.pathLower;
+                        const isOpening =
+                          openingId === `dbx:${proj.pathDisplay}`;
+
+                        return (
+                          <button
+                            key={proj.id || proj.pathLower}
+                            type="button"
+                            disabled={openingId !== null}
+                            onClick={() =>
+                              void handleSelectDropboxProject({
+                                pathDisplay: proj.pathDisplay,
+                                name: proj.name,
+                              })
+                            }
+                            className={`flex min-h-[52px] w-full items-center justify-between rounded-xl border p-3 text-left transition-all ${
+                              isCurrent
+                                ? 'border-[#0061FF] bg-[#0061FF]/10'
+                                : 'border-[var(--divider)] bg-[var(--surface-editor)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                            }`}
+                          >
+                            <span className="min-w-0 flex-1 pr-2">
+                              <span className="block truncate text-xs font-semibold text-[var(--text-primary)]">
+                                {proj.name}
+                              </span>
+                              <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--text-muted)]">
+                                {proj.pathDisplay}
+                              </span>
+                            </span>
+                            {isOpening ? (
+                              <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-[#0061FF]" />
+                            ) : isCurrent ? (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#0061FF] px-2 py-0.5 text-[10px] font-medium text-white">
+                                <Check className="h-3 w-3" />
+                                {t.common.opened}
+                              </span>
+                            ) : (
+                              <span className="shrink-0 text-xs font-semibold text-[#0061FF]">
+                                {t.common.open}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* ==============================================================
+                CARD 3: [기기 내부의 .scriv 폴더 열기]
                ============================================================== */}
             <section
               data-testid="launcher-card-local"
@@ -1018,14 +1687,18 @@ export const DriveProjectExplorerModal: React.FC = () => {
           </div>
 
           {/* Active Storage Provider & Auto-Backup Status Banner */}
-          {(driveMapping || (storageKind === 'local' && localProjectRoot)) && (
+          {(driveMapping ||
+            dropboxMapping ||
+            (storageKind === 'local' && localProjectRoot)) && (
             <div className="rounded-xl border border-[var(--divider)] bg-black/[0.02] p-3.5 text-[11px] text-[var(--text-secondary)] dark:bg-white/[0.03]">
               <div className="mb-1 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
                 <span>
                   {storageKind === 'local'
                     ? t.explorer.activeLocalAdapterLabel
-                    : t.explorer.activeDriveAdapterLabel}
+                    : storageKind === 'dropbox'
+                      ? t.explorer.activeDropboxAdapterLabel
+                      : t.explorer.activeDriveAdapterLabel}
                 </span>
               </div>
               <div className="space-y-0.5 font-mono text-[10px] text-[var(--text-muted)]">
@@ -1038,6 +1711,16 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       )
                     )}
                   </p>
+                ) : storageKind === 'dropbox' && dropboxMapping ? (
+                  <>
+                    <p className="truncate">
+                      .scrivx Path: {dropboxMapping.scrivxPath}
+                    </p>
+                    <p className="truncate">
+                      Files/Data Path: {dropboxMapping.dataFolderPath} (
+                      {t.explorer.mappedUuidCountLabel(mappedDropboxUuidCount)})
+                    </p>
+                  </>
                 ) : driveMapping ? (
                   <>
                     <p className="truncate">

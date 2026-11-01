@@ -29,7 +29,7 @@ export type SyncState =
   | 'conflict'
   | 'error';
 
-export type StorageBackendKind = 'gdrive' | 'local';
+export type StorageBackendKind = 'gdrive' | 'dropbox' | 'local';
 
 export interface RecentLocalProject {
   path: string;
@@ -49,9 +49,28 @@ export interface GoogleDriveAccountStatus {
   errorMessage?: string | null;
 }
 
+export interface DropboxAccountStatus {
+  connected: boolean;
+  isOnline: boolean;
+  email: string | null;
+  accountId: string | null;
+  syncState: SyncState;
+  dirtyCount: number;
+  lastSyncedAt: string | null;
+  errorMessage?: string | null;
+}
+
 export interface DriveScrivFolderSummary {
   id: string;
   name: string;
+  modifiedTime: string;
+}
+
+export interface DropboxScrivFolderSummary {
+  id: string;
+  name: string;
+  pathLower: string;
+  pathDisplay: string;
   modifiedTime: string;
 }
 
@@ -78,13 +97,36 @@ export interface DriveProjectMapping {
   dataFoldersByUuid: Record<string, DriveDocFileEntry>;
 }
 
+export interface DropboxDocFileEntry {
+  uuid: string;
+  uuidFolderPath: string;
+  contentPath?: string;
+  contentModifiedTime?: string;
+  synopsisPath?: string;
+  synopsisModifiedTime?: string;
+  notesPath?: string;
+  notesModifiedTime?: string;
+}
+
+export interface DropboxProjectMapping {
+  projectRoot: string;
+  projectName: string;
+  scrivxPath: string;
+  scrivxFileName: string;
+  scrivxModifiedTime: string;
+  filesFolderPath: string;
+  dataFolderPath: string;
+  backupFolderPath: string;
+  dataFilesByUuid: Record<string, DropboxDocFileEntry>;
+}
+
 export type SyncItemKind = 'scrivx' | 'content' | 'synopsis' | 'notes';
 
 export interface SyncItemRecord {
   key: string; // '__scrivx__' | `${uuid}:content` | `${uuid}:synopsis` | `${uuid}:notes`
   kind: SyncItemKind;
   uuid?: string;
-  fileId?: string;
+  fileId?: string; // Google Drive fileId or Dropbox path
   serverModifiedTime: string | null;
   localModifiedTime: string | null;
   dirty: boolean;
@@ -95,12 +137,13 @@ export interface SyncConflictInfo {
   key: string;
   kind: SyncItemKind;
   uuid?: string;
-  fileId: string;
+  fileId: string; // Google Drive fileId or Dropbox path
   fileName: string;
   itemTitle: string;
   localModifiedTime: string;
   expectedServerModifiedTime: string;
   remoteServerModifiedTime: string;
+  provider?: 'gdrive' | 'dropbox';
 }
 
 export type ConflictResolutionStrategy =

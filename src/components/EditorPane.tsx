@@ -42,9 +42,10 @@ export const EditorPane: React.FC = () => {
   const storageKind = useScrivStore((s) => s.storageKind);
   const localProjectRoot = useScrivStore((s) => s.localProjectRoot);
   const driveMapping = useScrivStore((s) => s.driveMapping);
+  const dropboxMapping = useScrivStore((s) => s.dropboxMapping);
   const driveStatus = useScrivStore((s) => s.driveStatus);
+  const dropboxStatus = useScrivStore((s) => s.dropboxStatus);
   const settings = useScrivStore((s) => s.settings);
-  const flushSyncQueue = useScrivStore((s) => s.flushSyncQueue);
   const syncNow = useScrivStore((s) => s.syncNow);
 
   const activeConfig = useThemeStudioStore((s) => s.activeConfig);
@@ -94,7 +95,9 @@ export const EditorPane: React.FC = () => {
   const activeSheet = findItemByUuid(binder, selectedSheetId);
   const activeDoc = selectedSheetId ? documents[selectedSheetId] : undefined;
   const hasOpenProject = Boolean(
-    driveMapping || (storageKind === 'local' && localProjectRoot)
+    driveMapping ||
+      dropboxMapping ||
+      (storageKind === 'local' && localProjectRoot)
   );
 
   const counterModeOptions: { id: CounterMode; label: string }[] = [
@@ -311,28 +314,34 @@ export const EditorPane: React.FC = () => {
       );
     }
 
-    if (driveStatus.syncState === 'conflict') {
+    const activeCloudStatus =
+      storageKind === 'dropbox' ? dropboxStatus : driveStatus;
+
+    if (activeCloudStatus.syncState === 'conflict') {
       return <AlertTriangle className="h-[18px] w-[18px] text-amber-500" />;
     }
 
-    if (!driveStatus.connected || !driveStatus.isOnline) {
+    if (!activeCloudStatus.connected || !activeCloudStatus.isOnline) {
       return (
         <span className="relative inline-flex items-center justify-center">
           <CloudOff className="h-[18px] w-[18px] text-[var(--text-muted)]" />
-          {driveStatus.dirtyCount > 0 && (
+          {activeCloudStatus.dirtyCount > 0 && (
             <span className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-amber-500" />
           )}
         </span>
       );
     }
 
-    if (driveStatus.syncState === 'syncing') {
+    if (activeCloudStatus.syncState === 'syncing') {
       return (
         <RefreshCw className="h-[17px] w-[17px] animate-spin text-[var(--accent)]" />
       );
     }
 
-    if (driveStatus.syncState === 'pending' || driveStatus.dirtyCount > 0) {
+    if (
+      activeCloudStatus.syncState === 'pending' ||
+      activeCloudStatus.dirtyCount > 0
+    ) {
       return (
         <span className="relative inline-flex items-center justify-center">
           <Cloud className="h-[18px] w-[18px] text-[var(--text-secondary)]" />
@@ -341,7 +350,7 @@ export const EditorPane: React.FC = () => {
       );
     }
 
-    if (driveStatus.syncState === 'error') {
+    if (activeCloudStatus.syncState === 'error') {
       return <AlertTriangle className="h-[18px] w-[18px] text-rose-500" />;
     }
 
@@ -371,30 +380,39 @@ export const EditorPane: React.FC = () => {
         ? s.localSavedAuto(settings.autoSaveIntervalSec)
         : s.localSavedManual;
     }
-    if (driveStatus.syncState === 'conflict') {
+    const isDropbox = storageKind === 'dropbox';
+    const activeCloudStatus = isDropbox ? dropboxStatus : driveStatus;
+    const hasCloudMapping = isDropbox
+      ? Boolean(dropboxMapping)
+      : Boolean(driveMapping);
+
+    if (activeCloudStatus.syncState === 'conflict') {
       return s.conflictDetected;
     }
-    if (!driveStatus.connected && !driveMapping) {
+    if (!activeCloudStatus.connected && !hasCloudMapping) {
       return s.noCloudProject;
     }
-    if (!driveStatus.connected || !driveStatus.isOnline) {
-      return driveStatus.dirtyCount > 0
-        ? s.offlineDirty(driveStatus.dirtyCount)
+    if (!activeCloudStatus.connected || !activeCloudStatus.isOnline) {
+      return activeCloudStatus.dirtyCount > 0
+        ? s.offlineDirty(activeCloudStatus.dirtyCount)
         : s.offlineClean;
     }
-    if (driveStatus.syncState === 'syncing') {
-      return s.syncingDrive;
+    if (activeCloudStatus.syncState === 'syncing') {
+      return isDropbox ? s.syncingDropbox : s.syncingDrive;
     }
-    if (driveStatus.syncState === 'pending' || driveStatus.dirtyCount > 0) {
+    if (
+      activeCloudStatus.syncState === 'pending' ||
+      activeCloudStatus.dirtyCount > 0
+    ) {
       return settings.autoSaveEnabled
         ? s.drivePendingAuto(
-            driveStatus.dirtyCount,
+            activeCloudStatus.dirtyCount,
             settings.autoSaveIntervalSec
           )
-        : s.drivePendingManual(driveStatus.dirtyCount);
+        : s.drivePendingManual(activeCloudStatus.dirtyCount);
     }
-    if (driveStatus.syncState === 'error') {
-      return driveStatus.errorMessage || s.syncErrorRetry;
+    if (activeCloudStatus.syncState === 'error') {
+      return activeCloudStatus.errorMessage || s.syncErrorRetry;
     }
     return settings.autoSaveEnabled
       ? s.driveSyncedAuto(settings.autoSaveIntervalSec)
@@ -479,12 +497,16 @@ export const EditorPane: React.FC = () => {
               setIsQuickMenuOpen(false);
               if (storageKind === 'local' && driveStatus.dirtyCount > 0) {
                 void syncNow();
-              } else if (
-                driveStatus.connected &&
-                driveStatus.isOnline &&
-                driveStatus.dirtyCount > 0
-              ) {
-                void flushSyncQueue();
+              } else {
+                const cloudStatus =
+                  storageKind === 'dropbox' ? dropboxStatus : driveStatus;
+                if (
+                  cloudStatus.connected &&
+                  cloudStatus.isOnline &&
+                  cloudStatus.dirtyCount > 0
+                ) {
+                  void syncNow();
+                }
               }
               setShowSyncToast((prev) => !prev);
               setTimeout(() => setShowSyncToast(false), 2600);

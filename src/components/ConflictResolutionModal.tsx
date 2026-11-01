@@ -30,11 +30,15 @@ function formatReadableTime(iso: string, locale: AppLocale): string {
 export const ConflictResolutionModal: React.FC = () => {
   const { locale, t } = useI18n();
   const activeConflict = useScrivStore((s) => s.activeConflict);
+  const storageKind = useScrivStore((s) => s.storageKind);
   const resolveSyncConflict = useScrivStore((s) => s.resolveSyncConflict);
   const [resolving, setResolving] =
     useState<ConflictResolutionStrategy | null>(null);
 
   if (!activeConflict) return null;
+
+  const isDropboxConflict =
+    activeConflict.provider === 'dropbox' || storageKind === 'dropbox';
 
   const handleResolve = async (strategy: ConflictResolutionStrategy) => {
     if (resolving) return;
@@ -132,7 +136,9 @@ export const ConflictResolutionModal: React.FC = () => {
           </div>
 
           <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-            {t.conflict.explanation}
+            {isDropboxConflict
+              ? t.conflict.explanationDropbox
+              : t.conflict.explanation}
           </p>
 
           {/* 3 Resolution Choices */}

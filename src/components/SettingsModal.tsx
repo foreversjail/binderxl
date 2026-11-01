@@ -46,7 +46,7 @@ import {
   isValidHexColor,
   normalizeHexColor,
 } from '../utils/themeCssVars';
-import { GoogleDriveLogoIcon } from './LibraryPane';
+import { DropboxLogoIcon, GoogleDriveLogoIcon } from './LibraryPane';
 
 interface HexColorFieldProps {
   label: string;
@@ -432,12 +432,18 @@ export const SettingsModal: React.FC = () => {
   const storageKind = useScrivStore((s) => s.storageKind);
   const localProjectRoot = useScrivStore((s) => s.localProjectRoot);
   const isOAuthPending = useScrivStore((s) => s.isOAuthPending);
+  const oauthPendingProvider = useScrivStore((s) => s.oauthPendingProvider);
   const driveStatus = useScrivStore((s) => s.driveStatus);
+  const dropboxStatus = useScrivStore((s) => s.dropboxStatus);
   const startOneClickGoogleLogin = useScrivStore(
     (s) => s.startOneClickGoogleLogin
   );
+  const startOneClickDropboxLogin = useScrivStore(
+    (s) => s.startOneClickDropboxLogin
+  );
   const pickAndOpenLocalFolder = useScrivStore((s) => s.pickAndOpenLocalFolder);
   const disconnectGoogleDrive = useScrivStore((s) => s.disconnectGoogleDrive);
+  const disconnectDropbox = useScrivStore((s) => s.disconnectDropbox);
   const syncNow = useScrivStore((s) => s.syncNow);
   const clearOfflineCache = useScrivStore((s) => s.clearOfflineCache);
   const setNetworkOnline = useScrivStore((s) => s.setNetworkOnline);
@@ -608,6 +614,19 @@ export const SettingsModal: React.FC = () => {
     }
   };
 
+  const handleOneClickDropboxAccount = async () => {
+    try {
+      await startOneClickDropboxLogin();
+      showTemporarySyncNotice(t.settings.sync.dropboxBrowserAuthStartedNotice);
+    } catch (err) {
+      showTemporarySyncNotice(
+        err instanceof Error
+          ? err.message
+          : t.settings.sync.dropboxOauthOpenFailed
+      );
+    }
+  };
+
   const handlePickLocalFolderFromSettings = async () => {
     setLocalPickerError(null);
     try {
@@ -634,11 +653,15 @@ export const SettingsModal: React.FC = () => {
     try {
       await syncNow();
       const latest = useScrivStore.getState();
+      const activeCloudStatus =
+        latest.storageKind === 'dropbox'
+          ? latest.dropboxStatus
+          : latest.driveStatus;
       if (latest.storageKind === 'local') {
         showTemporarySyncNotice(t.settings.sync.localSavedImmediateNotice);
       } else if (latest.activeConflict) {
         showTemporarySyncNotice(t.settings.sync.conflictModalOpenedNotice);
-      } else if (!latest.driveStatus.connected || !latest.driveStatus.isOnline) {
+      } else if (!activeCloudStatus.connected || !activeCloudStatus.isOnline) {
         showTemporarySyncNotice(t.settings.sync.offlineForcedSaveNotice);
       } else {
         showTemporarySyncNotice(t.settings.sync.syncCompletedNotice);
@@ -1283,7 +1306,7 @@ export const SettingsModal: React.FC = () => {
                   >
                     <GoogleDriveLogoIcon className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      {isOAuthPending
+                      {isOAuthPending && oauthPendingProvider === 'gdrive'
                         ? t.settings.sync.waitingBrowserAuth
                         : t.settings.sync.continueWithGoogle}
                     </span>
@@ -1302,6 +1325,68 @@ export const SettingsModal: React.FC = () => {
                       <span>{t.common.logout}</span>
                     </button>
                   )}
+                </div>
+
+                {/* Dropbox Account Status & OAuth 2.0 (PKCE) Controls */}
+                <div className="space-y-3 border-t border-[var(--divider)] pt-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0061FF]/10 text-[#0061FF]">
+                        <DropboxLogoIcon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                          {dropboxStatus.connected
+                            ? dropboxStatus.email ??
+                              t.settings.sync.dropboxConnectedFallback
+                            : t.settings.sync.noDropboxConnected}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          {dropboxStatus.connected
+                            ? t.settings.sync.dropboxStatusConnected(
+                                dropboxStatus.dirtyCount
+                              )
+                            : t.settings.sync.dropboxStatusDisconnected}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className={`grid grid-cols-1 gap-2 ${
+                      dropboxStatus.connected ? 'sm:grid-cols-2' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={isOAuthPending}
+                      onClick={() => void handleOneClickDropboxAccount()}
+                      className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--surface-editor)] px-3 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--divider)] transition-colors hover:bg-black/[0.03] disabled:opacity-60"
+                    >
+                      <DropboxLogoIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {isOAuthPending && oauthPendingProvider === 'dropbox'
+                          ? t.settings.sync.waitingBrowserAuth
+                          : t.settings.sync.continueWithDropbox}
+                      </span>
+                    </button>
+
+                    {dropboxStatus.connected && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          disconnectDropbox();
+                          showTemporarySyncNotice(
+                            t.settings.sync.dropboxLoggedOutNotice
+                          );
+                        }}
+                        className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-500/10 px-3 text-xs font-medium text-rose-600 ring-1 ring-rose-500/20 transition-colors hover:bg-rose-500/15 dark:text-rose-400"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>{t.common.logout}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <button
@@ -1369,7 +1454,9 @@ export const SettingsModal: React.FC = () => {
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${
-                        isSyncingManual || driveStatus.syncState === 'syncing'
+                        isSyncingManual ||
+                        driveStatus.syncState === 'syncing' ||
+                        dropboxStatus.syncState === 'syncing'
                           ? 'animate-spin'
                           : ''
                       }`}

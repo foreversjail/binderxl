@@ -3,6 +3,7 @@ import {
   BinderItem,
   CustomFontMeta,
   DocumentData,
+  DropboxProjectMapping,
   DriveProjectMapping,
   EditorSettings,
   StorageBackendKind,
@@ -23,6 +24,7 @@ export interface CachedProjectSnapshot {
   selectedSheetId: string | null;
   expandedFolderIds: string[];
   driveMapping?: DriveProjectMapping | null;
+  dropboxMapping?: DropboxProjectMapping | null;
   syncItems?: Record<string, SyncItemRecord>;
   updatedAt: string;
 }
