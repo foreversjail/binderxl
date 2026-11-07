@@ -341,7 +341,7 @@ export class GoogleDriveApiClient {
     mimeType: string;
     content: string;
   }): Promise<DriveFileMetadata> {
-    const boundary = `scrivapp_boundary_${Date.now().toString(36)}`;
+    const boundary = `scrivon_boundary_${Date.now().toString(36)}`;
     const metadataJson = JSON.stringify({
       name: params.name,
       parents: [params.parentId],

@@ -262,7 +262,7 @@ describe('Step 6: Unified Settings Modal, Android Back UX, Emergency Flush & Tau
         bundle: { icon: string[]; android?: { minSdkVersion: number } };
       };
 
-      expect(tauriConf.productName).toBe('ScrivApp');
+      expect(tauriConf.productName).toBe('Scrivon');
       expect(tauriConf.identifier).toBe('com.scrivener.ulysses.editor');
       expect(tauriConf.app.security.csp).toContain('https://www.googleapis.com');
       expect(tauriConf.app.security.csp).toContain('https://accounts.google.com');

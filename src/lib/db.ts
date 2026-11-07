@@ -44,7 +44,7 @@ interface EmergencyFlushWalPayload {
   dirtyQueue: StoredSyncQueueRecord[];
 }
 
-interface ScrivAppDB extends DBSchema {
+interface ScrivonDB extends DBSchema {
   projects: {
     key: string;
     value: CachedProjectSnapshot;
@@ -63,13 +63,13 @@ interface ScrivAppDB extends DBSchema {
   };
 }
 
-const DB_NAME = 'scrivapp-storage';
+const DB_NAME = 'scrivon-storage';
 const DB_VERSION = 3;
-export const EMERGENCY_FLUSH_STORAGE_KEY = 'scrivapp-emergency-flush-v1';
-export const EDITOR_SETTINGS_STORAGE_KEY = 'scrivapp-editor-settings-v1';
+export const EMERGENCY_FLUSH_STORAGE_KEY = 'scrivon-emergency-flush-v1';
+export const EDITOR_SETTINGS_STORAGE_KEY = 'scrivon-editor-settings-v1';
 
-let dbPromise: Promise<IDBPDatabase<ScrivAppDB>> | null = null;
-let cachedDbInstance: IDBPDatabase<ScrivAppDB> | null = null;
+let dbPromise: Promise<IDBPDatabase<ScrivonDB>> | null = null;
+let cachedDbInstance: IDBPDatabase<ScrivonDB> | null = null;
 
 // In-memory fallback for environments without IndexedDB (e.g. headless unit tests)
 const memoryProjects = new Map<string, CachedProjectSnapshot>();
@@ -80,9 +80,9 @@ function isIndexedDbSupported(): boolean {
   return typeof indexedDB !== 'undefined';
 }
 
-function getDb(): Promise<IDBPDatabase<ScrivAppDB>> {
+function getDb(): Promise<IDBPDatabase<ScrivonDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<ScrivAppDB>(DB_NAME, DB_VERSION, {
+    dbPromise = openDB<ScrivonDB>(DB_NAME, DB_VERSION, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('projects')) {
           db.createObjectStore('projects', { keyPath: 'id' });

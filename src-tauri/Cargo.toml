@@ -1,12 +1,12 @@
 [package]
-name = "scrivapp"
+name = "scrivon"
 version = "0.1.0"
 description = "Minimalist Ulysses-style Scrivener 3 Editor for Windows and Android"
-authors = ["ScrivApp"]
+authors = ["Scrivon"]
 edition = "2021"
 
 [lib]
-name = "scrivapp_lib"
+name = "scrivon_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

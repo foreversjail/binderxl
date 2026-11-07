@@ -18,7 +18,7 @@ interface VirtualDriveNode {
   sharedWithMe?: boolean;
 }
 
-const DEMO_FS_STORAGE_KEY = 'scrivapp-demo-gdrive-fs-v1';
+const DEMO_FS_STORAGE_KEY = 'scrivon-demo-gdrive-fs-v1';
 
 const SECOND_PROJECT_SCRIVX = `<?xml version="1.0" encoding="UTF-8"?>
 <ScrivenerProject Template="No" Version="2.0" Creator="SCRWIN-3.1.5.1" Device="DESKTOP-WIN11">

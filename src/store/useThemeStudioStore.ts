@@ -252,7 +252,7 @@ export const useThemeStudioStore = create<ThemeStudioState>()(
       },
     }),
     {
-      name: 'scrivapp-theme-studio-v1',
+      name: 'scrivon-theme-studio-v1',
       version: 2,
       migrate: (persistedState: unknown, version: number) => {
         const state = (persistedState ?? {}) as Partial<ThemeStudioState>;

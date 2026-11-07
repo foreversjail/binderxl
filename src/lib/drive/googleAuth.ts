@@ -4,16 +4,16 @@ const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const GOOGLE_DRIVE_ABOUT_ENDPOINT =
   'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)';
 
-const AUTH_STORAGE_KEY = 'scrivapp-google-auth-v1';
-const PKCE_VERIFIER_KEY = 'scrivapp-google-pkce-verifier';
-const PKCE_STATE_KEY = 'scrivapp-google-pkce-state';
-const PKCE_REDIRECT_URI_KEY = 'scrivapp-google-pkce-redirect-uri';
-export const GOOGLE_CLIENT_ID_STORAGE_KEY = 'scrivapp-google-client-id-v1';
+const AUTH_STORAGE_KEY = 'scrivon-google-auth-v1';
+const PKCE_VERIFIER_KEY = 'scrivon-google-pkce-verifier';
+const PKCE_STATE_KEY = 'scrivon-google-pkce-state';
+const PKCE_REDIRECT_URI_KEY = 'scrivon-google-pkce-redirect-uri';
+export const GOOGLE_CLIENT_ID_STORAGE_KEY = 'scrivon-google-client-id-v1';
 export const GOOGLE_CLIENT_SECRET_STORAGE_KEY =
-  'scrivapp-google-client-secret-v1';
+  'scrivon-google-client-secret-v1';
 
 export const DEFAULT_BUILTIN_GOOGLE_CLIENT_ID =
-  'scrivapp-production-pkce-client.apps.googleusercontent.com';
+  'scrivon-production-pkce-client.apps.googleusercontent.com';
 export const DEFAULT_GOOGLE_DEEPLINK_REDIRECT_URI =
   'scrivulysses://oauth/callback';
 

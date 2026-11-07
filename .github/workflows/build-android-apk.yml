@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Build & Sign ScrivApp Android APK
+    name: Build & Sign Scrivon Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -152,7 +152,7 @@ jobs:
           fi
           echo "Found built APK: $UNSIGNED_APK"
 
-          KEYSTORE_FILE="$RUNNER_TEMP/scrivapp-release.jks"
+          KEYSTORE_FILE="$RUNNER_TEMP/scrivon-release.jks"
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "Using production keystore from GitHub Secrets..."
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
@@ -161,9 +161,9 @@ jobs:
             KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
           else
             echo "Generating self-signed keystore so APK installs directly on Android devices..."
-            KS_PASS="scrivapp1234"
-            KEY_ALIAS="scrivapp"
-            KEY_PASS="scrivapp1234"
+            KS_PASS="scrivon1234"
+            KEY_ALIAS="scrivon"
+            KEY_PASS="scrivon1234"
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_FILE" \
               -alias "$KEY_ALIAS" \
@@ -172,11 +172,11 @@ jobs:
               -validity 10000 \
               -storepass "$KS_PASS" \
               -keypass "$KEY_PASS" \
-              -dname "CN=ScrivApp, OU=Mobile, O=ScrivApp, L=Seoul, S=Seoul, C=KR"
+              -dname "CN=Scrivon, OU=Mobile, O=Scrivon, L=Seoul, S=Seoul, C=KR"
           fi
 
-          ALIGNED_APK="$RUNNER_TEMP/ScrivApp-aligned.apk"
-          FINAL_APK="dist-apk/ScrivApp-android-arm64.apk"
+          ALIGNED_APK="$RUNNER_TEMP/Scrivon-aligned.apk"
+          FINAL_APK="dist-apk/Scrivon-android-arm64.apk"
 
           "$BUILD_TOOLS/zipalign" -f -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS/apksigner" sign \
@@ -193,8 +193,8 @@ jobs:
       - name: 12. Upload Signed APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ScrivApp-Android-APK
-          path: dist-apk/ScrivApp-android-arm64.apk
+          name: Scrivon-Android-APK
+          path: dist-apk/Scrivon-android-arm64.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -202,5 +202,5 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist-apk/ScrivApp-android-arm64.apk
+          files: dist-apk/Scrivon-android-arm64.apk
           generate_release_notes: true

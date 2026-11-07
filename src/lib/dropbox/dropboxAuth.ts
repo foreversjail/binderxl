@@ -7,11 +7,11 @@ export const DROPBOX_TOKEN_ENDPOINT = 'https://api.dropboxapi.com/oauth2/token';
 export const DROPBOX_CURRENT_ACCOUNT_ENDPOINT =
   'https://api.dropboxapi.com/2/users/get_current_account';
 
-export const DROPBOX_AUTH_STORAGE_KEY = 'scrivapp-dropbox-auth-v1';
-export const DROPBOX_APP_KEY_STORAGE_KEY = 'scrivapp-dropbox-app-key-v1';
-const DROPBOX_PKCE_VERIFIER_KEY = 'scrivapp-dropbox-pkce-verifier';
-const DROPBOX_PKCE_STATE_KEY = 'scrivapp-dropbox-pkce-state';
-const DROPBOX_PKCE_REDIRECT_URI_KEY = 'scrivapp-dropbox-pkce-redirect-uri';
+export const DROPBOX_AUTH_STORAGE_KEY = 'scrivon-dropbox-auth-v1';
+export const DROPBOX_APP_KEY_STORAGE_KEY = 'scrivon-dropbox-app-key-v1';
+const DROPBOX_PKCE_VERIFIER_KEY = 'scrivon-dropbox-pkce-verifier';
+const DROPBOX_PKCE_STATE_KEY = 'scrivon-dropbox-pkce-state';
+const DROPBOX_PKCE_REDIRECT_URI_KEY = 'scrivon-dropbox-pkce-redirect-uri';
 
 export const DEFAULT_DROPBOX_DEEPLINK_REDIRECT_URI =
   'scrivulysses://oauth/callback';

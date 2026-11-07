@@ -823,7 +823,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
           if (url.includes('/drive/v3/about')) {
             return new Response(
               JSON.stringify({
-                user: { emailAddress: 'author.pkce@scrivapp.io' },
+                user: { emailAddress: 'author.pkce@scrivon.io' },
               }),
               { status: 200 }
             );
@@ -847,7 +847,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       expect(useScrivStore.getState().driveStatus.connected).toBe(true);
       expect(useScrivStore.getState().driveStatus.mode).toBe('oauth');
       expect(useScrivStore.getState().driveStatus.email).toBe(
-        'author.pkce@scrivapp.io'
+        'author.pkce@scrivon.io'
       );
 
       // Verify Silent Refresh automatically exchanges refresh_token when access_token nears expiry

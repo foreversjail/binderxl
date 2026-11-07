@@ -1,6 +1,6 @@
 import { RecentLocalProject } from '../../types/scrivener';
 
-export const RECENT_LOCAL_PROJECTS_KEY = 'scrivapp-recent-local-projects-v1';
+export const RECENT_LOCAL_PROJECTS_KEY = 'scrivon-recent-local-projects-v1';
 const MAX_RECENT_LOCAL_PROJECTS = 10;
 
 function normalizePathKey(p: string): string {

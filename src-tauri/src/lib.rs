@@ -94,12 +94,12 @@ fn start_oauth_loopback_listener(
                     let auto_bounce_script = if is_android_ua {
                         format!(
                             r#"<script>setTimeout(function(){{ window.location.replace({:?}); }}, 150);</script>
-                            <a href={:?} style="display:inline-block;margin-top:18px;padding:12px 22px;border-radius:12px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;font-size:14px;">ScrivApp으로 돌아가기</a>"#,
+                            <a href={:?} style="display:inline-block;margin-top:18px;padding:12px 22px;border-radius:12px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;font-size:14px;">Scrivon으로 돌아가기</a>"#,
                             deep_link_return, android_intent_return
                         )
                     } else {
                         r#"<script>setTimeout(function(){ window.close(); }, 600);</script>
-                        <p style="margin-top:14px;font-size:13px;color:#64748b;">이 브라우저 탭을 닫고 ScrivApp 창으로 돌아가 주세요.</p>"#.to_string()
+                        <p style="margin-top:14px;font-size:13px;color:#64748b;">이 브라우저 탭을 닫고 Scrivon 창으로 돌아가 주세요.</p>"#.to_string()
                     };
 
                     let html_body = format!(
@@ -108,13 +108,13 @@ fn start_oauth_loopback_listener(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>ScrivApp 클라우드 계정 연결 완료</title>
+  <title>Scrivon 클라우드 계정 연결 완료</title>
 </head>
 <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
   <div style="max-width:380px;margin:24px;padding:32px 28px;border-radius:20px;background:#ffffff;box-shadow:0 10px 30px rgba(15,23,42,0.08);text-align:center;">
     <div style="width:48px;height:48px;margin:0 auto 16px;border-radius:50%;background:#dcfce7;color:#16a34a;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:bold;">✓</div>
     <h1 style="margin:0 0 8px;font-size:18px;font-weight:700;">클라우드 계정 연결이 완료되었습니다</h1>
-    <p style="margin:0;font-size:14px;line-height:1.6;color:#475569;">이제 ScrivApp에서 클라우드 .scriv 프로젝트를 바로 열 수 있습니다.</p>
+    <p style="margin:0;font-size:14px;line-height:1.6;color:#475569;">이제 Scrivon에서 클라우드 .scriv 프로젝트를 바로 열 수 있습니다.</p>
     {auto_bounce_script}
   </div>
 </body>

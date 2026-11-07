@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ScrivApp",
+  "productName": "Scrivon",
   "version": "0.1.0",
   "identifier": "com.scrivener.ulysses.editor",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "ScrivApp",
+        "title": "Scrivon",
         "width": 1280,
         "height": 820,
         "minWidth": 360,
