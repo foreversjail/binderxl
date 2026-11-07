@@ -55,6 +55,8 @@ import {
   moveBinderItemInScrivx,
   parseScrivx,
   renameBinderItemInScrivx,
+  reorderBinderItemInScrivx,
+  stripScrivenerInlineTags,
   touchBinderItemModifiedInScrivx,
 } from '../lib/scrivener';
 import {
@@ -512,6 +514,11 @@ interface ScrivStoreState {
   renameBinderItem: (uuid: string, newTitle: string, allowRaw?: boolean) => void;
   deleteBinderItem: (uuid: string) => void;
   moveBinderItem: (uuid: string, direction: 'up' | 'down') => void;
+  reorderBinderItem: (
+    draggedUuid: string,
+    targetUuid: string,
+    position: 'before' | 'after'
+  ) => void;
   emptyTrash: () => void;
 
   // Document & Editor actions (backed by Windows Korean RTF codec)
@@ -882,12 +889,22 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           expandedFolderIds: validCachedProject.expandedFolderIds,
         };
       } else {
+        const sanitizedDocs = Object.fromEntries(
+          Object.entries(validCachedProject.documents ?? {}).map(([id, doc]) => [
+            id,
+            {
+              ...doc,
+              content: stripScrivenerInlineTags(doc.content ?? ''),
+              notes: stripScrivenerInlineTags(doc.notes ?? ''),
+            },
+          ])
+        );
         hydratedState = {
           projectName: validCachedProject.projectName,
           storageKind: validCachedProject.storageKind ?? 'gdrive',
           localProjectRoot: validCachedProject.localProjectRoot ?? null,
           binder: validCachedProject.binder,
-          documents: validCachedProject.documents,
+          documents: sanitizedDocs,
           driveMapping:
             validCachedProject.storageKind === 'local' ||
             validCachedProject.storageKind === 'dropbox'
@@ -3259,6 +3276,33 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   moveBinderItem: (uuid, direction) => {
     const state = get();
     const nextXml = moveBinderItemInScrivx(state.rawScrivxXml, uuid, direction);
+    const nextBinder = parseScrivx(nextXml);
+    const nextSyncItems = markSyncItemDirty(state.syncItems, {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: resolveScrivxFileRef(state),
+      requiresBackup: true,
+    });
+
+    set({
+      rawScrivxXml: nextXml,
+      binder: nextBinder,
+      syncItems: nextSyncItems,
+    });
+
+    get().persistSnapshot();
+  },
+
+  reorderBinderItem: (draggedUuid, targetUuid, position) => {
+    const state = get();
+    const nextXml = reorderBinderItemInScrivx(
+      state.rawScrivxXml,
+      draggedUuid,
+      targetUuid,
+      position
+    );
+    if (nextXml === state.rawScrivxXml) return;
+
     const nextBinder = parseScrivx(nextXml);
     const nextSyncItems = markSyncItemDirty(state.syncItems, {
       key: '__scrivx__',

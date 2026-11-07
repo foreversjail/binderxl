@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   Pencil,
   Trash2,
   X,
@@ -12,26 +10,18 @@ import { BinderItem } from '../types/scrivener';
 interface ActionMenuProps {
   item: BinderItem | null;
   inTrash: boolean;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
   canDelete: boolean;
   onClose: () => void;
   onRequestRename: (item: BinderItem) => void;
-  onMoveUp: (item: BinderItem) => void;
-  onMoveDown: (item: BinderItem) => void;
   onDelete: (item: BinderItem) => void;
 }
 
 export const ItemActionSheet: React.FC<ActionMenuProps> = ({
   item,
   inTrash,
-  canMoveUp,
-  canMoveDown,
   canDelete,
   onClose,
   onRequestRename,
-  onMoveUp,
-  onMoveDown,
   onDelete,
 }) => {
   const { t } = useI18n();
@@ -99,32 +89,6 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
           >
             <Pencil className="h-4 w-4 text-[var(--text-secondary)]" />
             <span>{t.itemAction.rename}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!canMoveUp}
-            onClick={() => {
-              onMoveUp(item);
-              onClose();
-            }}
-            className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-black/5 active:bg-black/10 disabled:opacity-35 disabled:hover:bg-transparent dark:hover:bg-white/5"
-          >
-            <ArrowUp className="h-4 w-4 text-[var(--text-secondary)]" />
-            <span>{t.itemAction.moveUp}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!canMoveDown}
-            onClick={() => {
-              onMoveDown(item);
-              onClose();
-            }}
-            className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-black/5 active:bg-black/10 disabled:opacity-35 disabled:hover:bg-transparent dark:hover:bg-white/5"
-          >
-            <ArrowDown className="h-4 w-4 text-[var(--text-secondary)]" />
-            <span>{t.itemAction.moveDown}</span>
           </button>
 
           {canDelete && (

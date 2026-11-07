@@ -1059,6 +1059,15 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       );
       expect(badgeAfter?.getAttribute('data-storage-kind')).toBe('local');
       expect(badgeAfter?.textContent).toContain('내 기기 로컬 모드');
+
+      const drawerToggle = container.querySelector(
+        '[data-testid="storage-drawer-toggle"]'
+      ) as HTMLButtonElement | null;
+      expect(drawerToggle?.getAttribute('aria-expanded')).toBe('false');
+      await act(async () => {
+        drawerToggle?.click();
+      });
+      expect(drawerToggle?.getAttribute('aria-expanded')).toBe('true');
       expect(container.textContent).toContain('최근 열어본 로컬 프로젝트');
 
       await act(async () => {

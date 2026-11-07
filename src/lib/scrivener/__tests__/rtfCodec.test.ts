@@ -80,4 +80,45 @@ describe('Windows Korean RTF <-> Plain Text Codec', () => {
 
     expect(decoded).toBe(complexText);
   });
+
+  it('strips Scrivener 3 internal style & formatting markers (<$Scr_Ps::0>, <!$Scr_Ps::0>, <$Scr_Cs::1>, etc.) while preserving user compile placeholders (<$n>)', () => {
+    const scrivenerStyledRtf =
+      '{\\rtf1\\ansi\\ansicpg949\\uc1\\deff0' +
+      '{\\fonttbl{\\f0\\fnil\\fcharset129 Malgun Gothic;}{\\f1\\fnil\\fcharset0 Sitka Text;}}' +
+      '\\pard\\plain \\f0\\fs24 <$Scr_Ps::0>\\u51228?<$n>\\u51109?. \\u48324?\\u48731?\\u51060? \\u45236?\\u47532?\\u45716? \\u48164?<!$Scr_Ps::0>\\par ' +
+      '{\\f1 <$Scr_Ps::1>}\\u44536?\\u45376?\\u45716? <$Scr_Cs::2>\\u51312?\\u50857?\\u55176?<!$Scr_Cs::2> \\u52293?\\u51109?\\u51012? \\u45336?\\u44220?\\u45796?.{\\f1 <!$Scr_Ps::1>}\\par ' +
+      '<$ScrKeepWithNext><$Scr_H::1>\\u47560?\\u51648?\\u47561? \\u47928?\\u51109?<!$Scr_H::1>}';
+
+    expect(decodeRtfToPlainText(scrivenerStyledRtf)).toBe(
+      ['제<$n>장. 별빛이 내리는 밤', '그녀는 조용히 책장을 넘겼다.', '마지막 문장'].join(
+        '\n'
+      )
+    );
+
+    // Plain-text fallback path also strips leaked Scrivener style markers
+    expect(
+      decodeRtfToPlainText('<$Scr_Ps::0>본문 내용입니다.<!$Scr_Ps::0>')
+    ).toBe('본문 내용입니다.');
+  });
+
+  it('strips Scrivener 3 linked image and brace markers ({$SCRImageLink[...]=...}) without leaving ghost lines or touching normal braces', () => {
+    const rtfWithProjectImage =
+      '{\\rtf1\\ansi\\ansicpg949\\uc1\\deff0' +
+      '{\\fonttbl{\\f0\\fnil\\fcharset129 Malgun Gothic;}}' +
+      '\\pard\\plain \\f0\\fs24 <$Scr_Ps::0>\\u52395? \\u47928?\\u45800?<!$Scr_Ps::0>\\par ' +
+      '<$Scr_Ps::0>\\{$SCRImageLink[w:480;h:853]=$PROJECT://83DB6764-325B-4D93-8B60-EC6F14B0D656.png\\}<!$Scr_Ps::0>\\par ' +
+      '\\par ' +
+      '<$Scr_Ps::0>\\u46160? \\u48264?\\u51704? \\u47928?\\u45800? \\{UUID\\} \\u50976?\\u51648?<!$Scr_Ps::0>}';
+
+    expect(decodeRtfToPlainText(rtfWithProjectImage)).toBe(
+      '첫 문단\n\n두 번째 문단 {UUID} 유지'
+    );
+
+    // Inline image marker inside a text line removes only the marker
+    expect(
+      decodeRtfToPlainText(
+        '삽화 {$SCRImageLink[w:480;h:853]=$PROJECT://83DB6764-325B-4D93-8B60-EC6F14B0D656.png} 뒤 텍스트'
+      )
+    ).toBe('삽화  뒤 텍스트');
+  });
 });

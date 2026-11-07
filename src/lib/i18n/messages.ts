@@ -459,8 +459,8 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       cloudProjectSection: '클라우드 프로젝트',
       driveScrivListFallback: 'Google Drive .scriv 목록',
       dropboxScrivListFallback: 'Dropbox .scriv 목록',
-      continueWithGoogle: 'Google 계정으로 계속하기',
-      continueWithDropbox: 'Dropbox 계정으로 계속하기',
+      continueWithGoogle: 'Google Drive',
+      continueWithDropbox: 'Dropbox',
       googleLoginFailed: 'Google 로그인 실행 실패',
       dropboxLoginFailed: 'Dropbox 로그인 실행 실패',
       localProjectSection: '내 기기(로컬) 프로젝트',
@@ -921,9 +921,15 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
     library: {
       noProjectOpen: 'No Project Open',
       emptySystemFolderTitle: (type, fallback) => {
-        if (type === 'DraftFolder') return 'Draft';
-        if (type === 'ResearchFolder') return 'Research';
-        if (type === 'TrashFolder') return 'Trash';
+        if (type === 'DraftFolder' && fallback === '원고 (Draft)') {
+          return 'Draft';
+        }
+        if (type === 'ResearchFolder' && fallback === '자료 (Research)') {
+          return 'Research';
+        }
+        if (type === 'TrashFolder' && fallback === '휴지통 (Trash)') {
+          return 'Trash';
+        }
         return fallback;
       },
       collapseSubfolders: 'Collapse subfolders',
@@ -947,8 +953,8 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       cloudProjectSection: 'Cloud Projects',
       driveScrivListFallback: 'Google Drive .scriv Projects',
       dropboxScrivListFallback: 'Dropbox .scriv Projects',
-      continueWithGoogle: 'Continue with Google',
-      continueWithDropbox: 'Continue with Dropbox',
+      continueWithGoogle: 'Google Drive',
+      continueWithDropbox: 'Dropbox',
       googleLoginFailed: 'Failed to launch Google sign-in.',
       dropboxLoginFailed: 'Failed to launch Dropbox sign-in.',
       localProjectSection: 'On-Device (Local) Project',

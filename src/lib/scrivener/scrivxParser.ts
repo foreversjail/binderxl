@@ -433,6 +433,61 @@ export function moveBinderItemInScrivx(
 }
 
 /**
+ * Reorders a BinderItem before or after a sibling BinderItem within the same parent container.
+ * Keeps TrashFolder anchored at the bottom of the root <Binder>.
+ */
+export function reorderBinderItemInScrivx(
+  xmlContent: string,
+  draggedUuid: string,
+  targetUuid: string,
+  position: 'before' | 'after'
+): string {
+  if (
+    !draggedUuid ||
+    !targetUuid ||
+    draggedUuid.toUpperCase() === targetUuid.toUpperCase()
+  ) {
+    return xmlContent;
+  }
+
+  const { doc, xmlDecl } = parseXmlDocument(xmlContent);
+  const binderEl = getDirectChildByTag(doc.documentElement, 'Binder');
+  if (!binderEl) return xmlContent;
+
+  const draggedEl = findBinderItemElementByUuid(binderEl, draggedUuid);
+  const targetEl = findBinderItemElementByUuid(binderEl, targetUuid);
+  if (!draggedEl || !targetEl) return xmlContent;
+
+  if (draggedEl.getAttribute('Type') === 'TrashFolder') {
+    return xmlContent;
+  }
+
+  const container = draggedEl.parentElement;
+  if (!container || targetEl.parentElement !== container) {
+    return xmlContent;
+  }
+
+  const siblings = getDirectChildrenByTag(container, 'BinderItem');
+  const draggedIdx = siblings.indexOf(draggedEl);
+  const targetIdx = siblings.indexOf(targetEl);
+  if (draggedIdx === -1 || targetIdx === -1) return xmlContent;
+
+  const effectivePosition =
+    targetEl.getAttribute('Type') === 'TrashFolder' ? 'before' : position;
+
+  if (effectivePosition === 'before') {
+    if (draggedIdx === targetIdx - 1) return xmlContent;
+    container.insertBefore(draggedEl, targetEl);
+  } else {
+    if (draggedIdx === targetIdx + 1) return xmlContent;
+    const afterTarget = siblings[targetIdx + 1] ?? null;
+    container.insertBefore(draggedEl, afterTarget);
+  }
+
+  return serializeXmlDocument(doc, xmlDecl);
+}
+
+/**
  * Deletes a BinderItem in .scrivx XML according to Scrivener 3 Trash rules:
  * - System root folders (DraftFolder, ResearchFolder, TrashFolder) are protected.
  * - Items outside TrashFolder are moved into TrashFolder's <Children> (preserving their full XML subtree).

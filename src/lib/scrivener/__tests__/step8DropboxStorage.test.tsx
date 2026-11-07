@@ -740,7 +740,7 @@ describe('Step 8: Dropbox API v2 Integration & Multi-Cloud Storage Expansion', (
     container.remove();
   });
 
-  it('renders side-by-side [Google 계정으로 계속하기] and [Dropbox 계정으로 계속하기] buttons in Pane 1 and clearly distinguishes [로컬 .scriv], [Google Drive], and [Dropbox] status badges', async () => {
+  it('starts [프로젝트 저장소] collapsed by default, renders single-column [Google Drive] and [Dropbox] buttons when expanded, and clearly distinguishes [로컬 .scriv], [Google Drive], and [Dropbox] status badges', async () => {
     const cloud = createMockDropboxCloud();
     const dropboxProjectRoot = '/소설작업/별빛연대기.scriv';
     seedKoreanScrivProjectInDropbox(cloud, dropboxProjectRoot);
@@ -778,7 +778,21 @@ describe('Step 8: Dropbox API v2 Integration & Multi-Cloud Storage Expansion', (
       );
     });
 
-    // 1. Verify Pane 1 [클라우드 프로젝트] section places Google & Dropbox buttons side-by-side (grid-cols-2)
+    // 1. Verify Pane 1 [프로젝트 저장소] is collapsed by default, and when expanded places [Google Drive] & [Dropbox] in 1 column (grid-cols-1)
+    const drawerToggle = container.querySelector(
+      '[data-testid="storage-drawer-toggle"]'
+    ) as HTMLButtonElement | null;
+    expect(drawerToggle).not.toBeNull();
+    expect(drawerToggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(
+      container.querySelector('[data-testid="sidebar-cloud-projects-section"]')
+    ).toBeNull();
+
+    await act(async () => {
+      drawerToggle?.click();
+    });
+    expect(drawerToggle?.getAttribute('aria-expanded')).toBe('true');
+
     const cloudSection = container.querySelector(
       '[data-testid="sidebar-cloud-projects-section"]'
     );
@@ -791,10 +805,11 @@ describe('Step 8: Dropbox API v2 Integration & Multi-Cloud Storage Expansion', (
     const dropboxBtn = container.querySelector(
       '[data-testid="sidebar-dropbox-cloud-btn"]'
     );
-    expect(googleBtn?.textContent).toContain('Google 계정으로 계속하기');
-    expect(dropboxBtn?.textContent).toContain('Dropbox 계정으로 계속하기');
+    expect(googleBtn?.textContent?.trim()).toBe('Google Drive');
+    expect(dropboxBtn?.textContent?.trim()).toBe('Dropbox');
     expect(googleBtn?.parentElement).toBe(dropboxBtn?.parentElement);
-    expect(googleBtn?.parentElement?.className).toContain('grid-cols-2');
+    expect(googleBtn?.parentElement?.className).toContain('grid-cols-1');
+    expect(googleBtn?.parentElement?.className).not.toContain('grid-cols-2');
 
     // Explorer Modal also shows all 3 storage cards
     expect(

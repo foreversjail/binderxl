@@ -17,6 +17,8 @@ const IGNORABLE_DESTINATIONS = new Set([
   'stylesheet',
   'info',
   'pict',
+  'shppict',
+  'nonshppict',
   'object',
   'header',
   'footer',
@@ -36,7 +38,81 @@ const IGNORABLE_DESTINATIONS = new Set([
   'filetbl',
   'template',
   ' operator',
+  'fldinst',
+  'datafield',
+  'themedata',
+  'colorschememapping',
+  'latentstyles',
+  'datastore',
 ]);
+
+/**
+ * Matches Scrivener 3 internal angle-bracket RTF inline markers such as
+ * `<$Scr_Ps::0>`, `<!$Scr_Ps::0>`, `<$Scr_Cs::1>`, `<!$Scr_Cs::1>`,
+ * `<$Scr_H::0>`, `<$Scr_P::0>`, `<$ScrKeepWithNext>`, etc.
+ */
+const SCRIVENER_INLINE_TAG_PATTERN = /<!?\$Scr[^>\r\n]*>/gi;
+const SCRIVENER_IMAGE_TAG_HINT = /\{!?\$SCRImage/i;
+
+/**
+ * Strips Scrivener 3 brace-delimited RTF markers such as
+ * `{$SCRImageLink[w:480;h:853]=$PROJECT://83DB6764-325B-4D93-8B60-EC6F14B0D656.png}`,
+ * `{$SCRLink...}`, `{!$SCRLink}`, etc., handling nested braces on the same line
+ * while leaving normal user braces (e.g. `{중괄호}`, `{UUID}`) intact.
+ */
+function stripBraceScrivenerTags(text: string): string {
+  let result = '';
+  let i = 0;
+  const len = text.length;
+
+  while (i < len) {
+    if (text[i] === '{') {
+      const afterBrace = text[i + 1] === '!' ? i + 2 : i + 1;
+      if (
+        text[afterBrace] === '$' &&
+        text.slice(afterBrace + 1, afterBrace + 4).toLowerCase() === 'scr'
+      ) {
+        let depth = 1;
+        let j = i + 1;
+        while (j < len && text[j] !== '\r' && text[j] !== '\n' && depth > 0) {
+          if (text[j] === '{') depth += 1;
+          else if (text[j] === '}') depth -= 1;
+          j += 1;
+        }
+        if (depth === 0) {
+          i = j;
+          continue;
+        }
+      }
+    }
+    result += text[i];
+    i += 1;
+  }
+
+  return result;
+}
+
+export function stripScrivenerInlineTags(text: string): string {
+  if (!text || !/\$scr/i.test(text)) return text;
+
+  if (SCRIVENER_IMAGE_TAG_HINT.test(text)) {
+    const lines = text.split('\n');
+    const cleanedLines: string[] = [];
+    for (const line of lines) {
+      const hadImageTag = SCRIVENER_IMAGE_TAG_HINT.test(line);
+      const stripped = stripBraceScrivenerTags(
+        line.replace(SCRIVENER_INLINE_TAG_PATTERN, '')
+      );
+      if (hadImageTag && stripped.trim() === '') {
+        continue;
+      }
+      cleanedLines.push(stripped);
+    }
+    return cleanedLines.join('\n');
+  }
+
+  return stripBraceScrivenerTags(text.replace(SCRIVENER_INLINE_TAG_PATTERN, ''));
+}
 
 const SPECIAL_TEXT_COMMANDS: Record<string, string> = {
   lquote: '\u2018',
@@ -79,7 +155,9 @@ export function decodeRtfToPlainText(rtf: string): string {
   const trimmedStart = rtf.trimStart();
   if (!trimmedStart.startsWith('{\\rtf')) {
     // Graceful fallback if plain text was already stored
-    return rtf.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    return stripScrivenerInlineTags(
+      rtf.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+    );
   }
 
   let eucKrDecoder: TextDecoder;
@@ -308,7 +386,7 @@ export function decodeRtfToPlainText(rtf: string): string {
   }
 
   flushBytes();
-  return output.join('');
+  return stripScrivenerInlineTags(output.join(''));
 }
 
 /**

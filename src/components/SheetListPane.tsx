@@ -9,7 +9,10 @@ import {
   MoreHorizontal,
   Trash2,
 } from 'lucide-react';
-import { useLongPress } from '../hooks/useLongPress';
+import {
+  ActiveDragState,
+  usePressDragReorder,
+} from '../hooks/usePressDragReorder';
 import { useI18n } from '../lib/i18n';
 import { useScrivStore } from '../store/useScrivStore';
 import { BinderItem, DocumentData } from '../types/scrivener';
@@ -27,25 +30,48 @@ import { ItemActionSheet, TextPromptDialog } from './ItemActionDialog';
 
 interface SheetRowProps {
   item: BinderItem;
+  parentKey: string;
   isActive: boolean;
+  armedUuid: string | null;
+  dragState: ActiveDragState | null;
   documents: Record<string, DocumentData>;
+  getItemDragProps: ReturnType<typeof usePressDragReorder>['getItemDragProps'];
+  consumeInteractionClick: () => boolean;
   onSelect: () => void;
   onOpenActions: () => void;
 }
 
 const SheetRow: React.FC<SheetRowProps> = ({
   item,
+  parentKey,
   isActive,
+  armedUuid,
+  dragState,
   documents,
+  getItemDragProps,
+  consumeInteractionClick,
   onSelect,
   onOpenActions,
 }) => {
   const { t } = useI18n();
-  const { handlers, consumeLongPressFlag } = useLongPress(() => {
-    onOpenActions();
-  });
 
   const isFolder = item.type !== 'Text';
+  const isArmed = armedUuid === item.uuid;
+  const isDragging = dragState?.draggedUuid === item.uuid;
+  const isDropBefore =
+    dragState?.parentKey === parentKey &&
+    dragState?.overUuid === item.uuid &&
+    dragState.position === 'before';
+  const isDropAfter =
+    dragState?.parentKey === parentKey &&
+    dragState?.overUuid === item.uuid &&
+    dragState.position === 'after';
+
+  const dragProps = getItemDragProps({
+    uuid: item.uuid,
+    parentKey,
+    label: item.title || t.common.untitled,
+  });
 
   let preview = '';
   let charCount = 0;
@@ -73,17 +99,36 @@ const SheetRow: React.FC<SheetRowProps> = ({
 
   return (
     <div
-      {...handlers}
+      {...dragProps}
       onClick={() => {
-        if (consumeLongPressFlag()) return;
+        if (consumeInteractionClick()) return;
         onSelect();
       }}
-      className={`group relative flex cursor-pointer items-start gap-3 rounded-xl px-4 py-3.5 transition-colors ${
-        isActive
-          ? 'bg-[var(--selection-bg)]'
-          : 'hover:bg-black/[0.03] active:bg-black/[0.05] dark:hover:bg-white/[0.035]'
+      className={`group relative flex cursor-pointer select-none items-start gap-3 rounded-xl px-4 py-3.5 transition-all ${
+        isDragging
+          ? 'bg-[var(--selection-bg)] opacity-55 ring-2 ring-[var(--accent)]/60'
+          : isArmed
+            ? 'scale-[0.99] bg-[var(--selection-bg)]/80 ring-1 ring-[var(--accent)]/50'
+            : isActive
+              ? 'bg-[var(--selection-bg)]'
+              : 'hover:bg-black/[0.03] active:bg-black/[0.05] dark:hover:bg-white/[0.035]'
       }`}
     >
+      {isDropBefore && (
+        <span
+          aria-hidden="true"
+          data-testid="sheet-drop-indicator-before"
+          className="pointer-events-none absolute inset-x-2 -top-[1px] z-20 h-[2px] rounded-full bg-[var(--accent)]"
+        />
+      )}
+      {isDropAfter && (
+        <span
+          aria-hidden="true"
+          data-testid="sheet-drop-indicator-after"
+          className="pointer-events-none absolute inset-x-2 -bottom-[1px] z-20 h-[2px] rounded-full bg-[var(--accent)]"
+        />
+      )}
+
       {/* Ulysses-style minimal left accent indicator */}
       {isActive && (
         <span
@@ -150,6 +195,7 @@ export const SheetListPane: React.FC = () => {
   const storageKind = useScrivStore((s) => s.storageKind);
   const localProjectRoot = useScrivStore((s) => s.localProjectRoot);
   const driveMapping = useScrivStore((s) => s.driveMapping);
+  const dropboxMapping = useScrivStore((s) => s.dropboxMapping);
   const selectedFolderId = useScrivStore((s) => s.selectedFolderId);
   const selectedSheetId = useScrivStore((s) => s.selectedSheetId);
   const selectFolder = useScrivStore((s) => s.selectFolder);
@@ -159,15 +205,27 @@ export const SheetListPane: React.FC = () => {
   const addSubfolder = useScrivStore((s) => s.addSubfolder);
   const renameBinderItem = useScrivStore((s) => s.renameBinderItem);
   const deleteBinderItem = useScrivStore((s) => s.deleteBinderItem);
-  const moveBinderItem = useScrivStore((s) => s.moveBinderItem);
+  const reorderBinderItem = useScrivStore((s) => s.reorderBinderItem);
   const emptyTrash = useScrivStore((s) => s.emptyTrash);
 
   const [actionItem, setActionItem] = useState<BinderItem | null>(null);
   const [renameItem, setRenameItem] = useState<BinderItem | null>(null);
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
 
+  const {
+    containerRef,
+    armedUuid,
+    dragState,
+    getItemDragProps,
+    consumeInteractionClick,
+  } = usePressDragReorder({
+    onReorder: reorderBinderItem,
+  });
+
   const hasOpenProject = Boolean(
-    driveMapping || (storageKind === 'local' && localProjectRoot)
+    driveMapping ||
+      dropboxMapping ||
+      (storageKind === 'local' && localProjectRoot)
   );
   const currentFolder =
     findItemByUuid(binder, selectedFolderId) ?? binder[0] ?? null;
@@ -187,13 +245,7 @@ export const SheetListPane: React.FC = () => {
   };
 
   const items = currentFolder?.children ?? [];
-
-  const activeIndexInList = actionItem
-    ? items.findIndex((i) => i.uuid === actionItem.uuid)
-    : -1;
-  const canMoveUp = activeIndexInList > 0;
-  const canMoveDown =
-    activeIndexInList !== -1 && activeIndexInList < items.length - 1;
+  const parentKey = currentFolder?.uuid ?? '__sheets__';
 
   const handleCreateSheet = () => {
     if (!currentFolder || viewingTrash) return;
@@ -283,7 +335,12 @@ export const SheetListPane: React.FC = () => {
       </div>
 
       {/* Sheet & Subfolder List */}
-      <div className="flex-1 overflow-y-auto px-2.5 pb-8 pt-2">
+      <div
+        ref={(el) => {
+          containerRef.current = el;
+        }}
+        className="flex-1 overflow-y-auto px-2.5 pb-8 pt-2"
+      >
         {items.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-6 text-center">
             <p className="text-sm font-medium text-[var(--text-secondary)]">
@@ -303,8 +360,13 @@ export const SheetListPane: React.FC = () => {
               <SheetRow
                 key={item.uuid}
                 item={item}
+                parentKey={parentKey}
                 isActive={item.uuid === selectedSheetId}
+                armedUuid={armedUuid}
+                dragState={dragState}
                 documents={documents}
+                getItemDragProps={getItemDragProps}
+                consumeInteractionClick={consumeInteractionClick}
                 onSelect={() => {
                   if (item.type === 'Text') {
                     selectSheet(item.uuid, true);
@@ -319,17 +381,27 @@ export const SheetListPane: React.FC = () => {
         )}
       </div>
 
-      {/* Long Press / More Action Sheet */}
+      {dragState && (
+        <div
+          aria-hidden="true"
+          style={{
+            left: `${dragState.clientX + 12}px`,
+            top: `${dragState.clientY - 18}px`,
+          }}
+          className="pointer-events-none fixed z-50 flex max-w-[220px] items-center gap-2 rounded-xl bg-[var(--surface-editor)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-lg ring-1 ring-[var(--accent)]/50"
+        >
+          <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <span className="truncate">{dragState.label}</span>
+        </div>
+      )}
+
+      {/* More Action Sheet (Rename & Delete only; reordering uses drag) */}
       <ItemActionSheet
         item={actionItem}
         inTrash={actionItem ? isInsideTrash(binder, actionItem.uuid) : false}
-        canMoveUp={canMoveUp}
-        canMoveDown={canMoveDown}
         canDelete={true}
         onClose={() => setActionItem(null)}
         onRequestRename={(target) => setRenameItem(target)}
-        onMoveUp={(target) => moveBinderItem(target.uuid, 'up')}
-        onMoveDown={(target) => moveBinderItem(target.uuid, 'down')}
         onDelete={(target) => deleteBinderItem(target.uuid)}
       />
 

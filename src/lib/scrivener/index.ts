@@ -1,6 +1,7 @@
 export {
   decodeRtfToPlainText,
   encodePlainTextToRtf,
+  stripScrivenerInlineTags,
 } from './rtfCodec';
 
 export {
@@ -11,6 +12,7 @@ export {
   renameBinderItemInScrivx,
   touchBinderItemModifiedInScrivx,
   moveBinderItemInScrivx,
+  reorderBinderItemInScrivx,
   deleteBinderItemInScrivx,
   emptyTrashInScrivx,
 } from './scrivxParser';
