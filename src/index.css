@@ -121,6 +121,18 @@ select optgroup {
   background-color: var(--selection-bg);
 }
 
+/* In-Editor Find & Replace Match Highlights */
+.scriv-prose-editor .cm-search-match {
+  background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-radius: 3px;
+}
+
+.scriv-prose-editor .cm-search-match-active {
+  background-color: color-mix(in srgb, var(--accent) 46%, transparent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+  border-radius: 3px;
+}
+
 /* Minimal unobtrusive scrollbars matching Ulysses aesthetic */
 * {
   scrollbar-width: thin;

@@ -24,9 +24,18 @@ export interface AppMessages {
     rename: string;
     moveUp: string;
     moveDown: string;
+    moveToFolder: string;
+    restoreToDraft: string;
+    restoreToFolder: string;
+    openInSplitView: string;
     deletePermanent: string;
     moveToTrash: string;
     enterNamePlaceholder: string;
+    moveModalTitle: string;
+    moveModalSubtitle: (title: string) => string;
+    moveToBinderRoot: string;
+    currentFolderBadge: string;
+    noValidFolders: string;
   };
   library: {
     noProjectOpen: string;
@@ -72,6 +81,7 @@ export interface AppMessages {
     sheetCountPrefix: (count: number) => string;
     emptyBodyPreview: string;
     moreMenuAria: (title: string) => string;
+    currentFolderActionsAria: string;
     openLibraryAria: string;
     documentListTitle: string;
     emptyTrashButton: string;
@@ -87,6 +97,18 @@ export interface AppMessages {
     renameItemTitle: string;
     addSubfolderTitle: string;
     folderNamePlaceholder: string;
+    searchProjectAria: string;
+    searchProjectTitle: string;
+    searchProjectPlaceholder: string;
+    includeTrashLabel: string;
+    searchResultCount: (count: number) => string;
+    noSearchResults: string;
+    searchFieldTitle: string;
+    searchFieldContent: string;
+    searchFieldSynopsis: string;
+    searchFieldNotes: string;
+    inTrashBadge: string;
+    matchCountBadge: (count: number) => string;
   };
   editor: {
     prosePlaceholder: string;
@@ -97,6 +119,14 @@ export interface AppMessages {
     };
     sidebarToggleAria: string;
     sidebarToggleTitle: string;
+    findReplaceAria: string;
+    findReplaceTitle: string;
+    splitViewToggleAria: string;
+    splitViewToggleTitle: string;
+    splitDirectionVertical: string;
+    splitDirectionHorizontal: string;
+    splitSelectSheetAria: string;
+    closeSplitPaneAria: string;
     quickFocusAria: string;
     quickFocusTitle: string;
     synopsisNotesAria: string;
@@ -120,6 +150,19 @@ export interface AppMessages {
     openScrivProjectButton: string;
     createNewTextSheetButton: string;
     counterBadgeTitle: string;
+    findBar: {
+      findPlaceholder: string;
+      replacePlaceholder: string;
+      matchCount: (current: number, total: number) => string;
+      noMatches: string;
+      caseSensitiveTitle: string;
+      prevMatchTitle: string;
+      nextMatchTitle: string;
+      toggleReplaceTitle: string;
+      replaceButton: string;
+      replaceAllButton: string;
+      closeFindTitle: string;
+    };
     syncStatus: {
       localSaving: string;
       localPendingAuto: (dirty: number, sec: number) => string;
@@ -431,9 +474,18 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       rename: '이름 수정',
       moveUp: '위로 이동',
       moveDown: '아래로 이동',
+      moveToFolder: '다른 폴더로 이동...',
+      restoreToDraft: '원고(Draft)로 복원',
+      restoreToFolder: '폴더 선택하여 복원...',
+      openInSplitView: '스플릿 뷰에서 열기',
       deletePermanent: '영구 삭제',
       moveToTrash: '삭제 (휴지통으로 이동)',
       enterNamePlaceholder: '이름을 입력하세요',
+      moveModalTitle: '이동할 폴더 선택',
+      moveModalSubtitle: (title) => `'${title}' 항목을 이동할 위치를 선택하세요.`,
+      moveToBinderRoot: '바인더 최상위 (루트 폴더로 이동)',
+      currentFolderBadge: '현재 위치',
+      noValidFolders: '이동 가능한 대상 폴더가 없습니다.',
     },
     library: {
       noProjectOpen: '열린 프로젝트 없음',
@@ -481,6 +533,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       sheetCountPrefix: (count) => `시트 ${count}개 · `,
       emptyBodyPreview: '본문이 비어 있습니다.',
       moreMenuAria: (title) => `${title} 더보기 메뉴`,
+      currentFolderActionsAria: '현재 폴더 관리 메뉴',
       openLibraryAria: '라이브러리 열기',
       documentListTitle: '문서 목록',
       emptyTrashButton: '비우기',
@@ -497,6 +550,18 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       renameItemTitle: '이름 수정',
       addSubfolderTitle: '새 하위 폴더 추가',
       folderNamePlaceholder: '폴더 이름을 입력하세요',
+      searchProjectAria: '프로젝트 통합 검색',
+      searchProjectTitle: '프로젝트 통합 검색 (Ctrl+Shift+F)',
+      searchProjectPlaceholder: '제목 · 본문 · 시놉시스 · 노트 통합 검색...',
+      includeTrashLabel: '휴지통 포함',
+      searchResultCount: (count) => `검색 결과 ${count.toLocaleString('ko-KR')}건`,
+      noSearchResults: '일치하는 문서가 없습니다',
+      searchFieldTitle: '제목',
+      searchFieldContent: '본문',
+      searchFieldSynopsis: '시놉시스',
+      searchFieldNotes: '노트',
+      inTrashBadge: '휴지통',
+      matchCountBadge: (count) => `${count}회 일치`,
     },
     editor: {
       prosePlaceholder: '여기에 문장을 적어 내려가세요...',
@@ -507,6 +572,14 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       },
       sidebarToggleAria: '사이드바 전환',
       sidebarToggleTitle: '사이드바 토글',
+      findReplaceAria: '본문 찾기 및 바꾸기',
+      findReplaceTitle: '본문 찾기 및 바꾸기 (Ctrl+F)',
+      splitViewToggleAria: '스플릿 뷰 전환',
+      splitViewToggleTitle: '태블릿 · 데스크톱 스플릿 뷰 (두 문서 동시 보기)',
+      splitDirectionVertical: '좌우 분할로 보기',
+      splitDirectionHorizontal: '상하 분할로 보기',
+      splitSelectSheetAria: '스플릿 뷰 표시 시트 선택',
+      closeSplitPaneAria: '스플릿 뷰 닫기',
       quickFocusAria: '집필 집중 모드 빠른 토글',
       quickFocusTitle: '타자기 모드 · 문단 포커스 · 스마트 구두점 빠른 설정',
       synopsisNotesAria: '시놉시스 및 문서 노트',
@@ -533,6 +606,19 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       createNewTextSheetButton: '새 텍스트 시트 만들기',
       counterBadgeTitle:
         '클릭하여 글자수(공백 포함) / 글자수(공백 미포함) / 단어수 전환',
+      findBar: {
+        findPlaceholder: '본문에서 찾기...',
+        replacePlaceholder: '바꿀 내용 입력...',
+        matchCount: (current, total) => `${current} / ${total}`,
+        noMatches: '0건',
+        caseSensitiveTitle: '대소문자 구분 (Aa)',
+        prevMatchTitle: '이전 일치 항목 (Shift+Enter)',
+        nextMatchTitle: '다음 일치 항목 (Enter)',
+        toggleReplaceTitle: '바꾸기 입력란 열기/닫기',
+        replaceButton: '바꾸기',
+        replaceAllButton: '모두 바꾸기',
+        closeFindTitle: '찾기 닫기 (Esc)',
+      },
       syncStatus: {
         localSaving: '내 기기 로컬 폴더에 저장 중...',
         localPendingAuto: (dirty, sec) =>
@@ -920,9 +1006,18 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       rename: 'Rename',
       moveUp: 'Move Up',
       moveDown: 'Move Down',
+      moveToFolder: 'Move to Folder...',
+      restoreToDraft: 'Restore to Draft',
+      restoreToFolder: 'Restore to Folder...',
+      openInSplitView: 'Open in Split View',
       deletePermanent: 'Delete Permanently',
       moveToTrash: 'Move to Trash',
       enterNamePlaceholder: 'Enter a name',
+      moveModalTitle: 'Select Destination Folder',
+      moveModalSubtitle: (title) => `Choose where to move '${title}'.`,
+      moveToBinderRoot: 'Binder Top Level (Move as Root Folder)',
+      currentFolderBadge: 'Current',
+      noValidFolders: 'No available destination folders.',
     },
     library: {
       noProjectOpen: 'No Project Open',
@@ -983,6 +1078,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         `${count} ${count === 1 ? 'sheet' : 'sheets'} · `,
       emptyBodyPreview: 'Document is empty.',
       moreMenuAria: (title) => `More actions for ${title}`,
+      currentFolderActionsAria: 'Current folder actions',
       openLibraryAria: 'Open library',
       documentListTitle: 'Documents',
       emptyTrashButton: 'Empty',
@@ -999,6 +1095,20 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       renameItemTitle: 'Rename',
       addSubfolderTitle: 'New Subfolder',
       folderNamePlaceholder: 'Enter folder name',
+      searchProjectAria: 'Search across project',
+      searchProjectTitle: 'Project-wide Search (Ctrl+Shift+F)',
+      searchProjectPlaceholder: 'Search titles, body, synopsis, notes...',
+      includeTrashLabel: 'Include Trash',
+      searchResultCount: (count) =>
+        `${count.toLocaleString('en-US')} ${count === 1 ? 'result' : 'results'}`,
+      noSearchResults: 'No matching documents found',
+      searchFieldTitle: 'Title',
+      searchFieldContent: 'Body',
+      searchFieldSynopsis: 'Synopsis',
+      searchFieldNotes: 'Notes',
+      inTrashBadge: 'Trash',
+      matchCountBadge: (count) =>
+        `${count} ${count === 1 ? 'match' : 'matches'}`,
     },
     editor: {
       prosePlaceholder: 'Start writing here...',
@@ -1009,6 +1119,14 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       },
       sidebarToggleAria: 'Toggle sidebar',
       sidebarToggleTitle: 'Toggle sidebar',
+      findReplaceAria: 'Find and replace in document',
+      findReplaceTitle: 'Find & Replace in Document (Ctrl+F)',
+      splitViewToggleAria: 'Toggle split view',
+      splitViewToggleTitle: 'Split Editor View (Side-by-side / Stacked)',
+      splitDirectionVertical: 'Side-by-Side Split',
+      splitDirectionHorizontal: 'Top-and-Bottom Split',
+      splitSelectSheetAria: 'Select sheet for split pane',
+      closeSplitPaneAria: 'Close split view',
       quickFocusAria: 'Quick writing focus toggles',
       quickFocusTitle:
         'Quick toggles for Typewriter Mode, Paragraph Focus & Smart Punctuation',
@@ -1036,6 +1154,19 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       createNewTextSheetButton: 'Create New Text Sheet',
       counterBadgeTitle:
         'Click to cycle Characters (with spaces) / Characters (no spaces) / Word Count',
+      findBar: {
+        findPlaceholder: 'Find in sheet...',
+        replacePlaceholder: 'Replace with...',
+        matchCount: (current, total) => `${current} / ${total}`,
+        noMatches: '0 matches',
+        caseSensitiveTitle: 'Match Case (Aa)',
+        prevMatchTitle: 'Previous Match (Shift+Enter)',
+        nextMatchTitle: 'Next Match (Enter)',
+        toggleReplaceTitle: 'Toggle Replace Row',
+        replaceButton: 'Replace',
+        replaceAllButton: 'Replace All',
+        closeFindTitle: 'Close Find Bar (Esc)',
+      },
       syncStatus: {
         localSaving: 'Saving to local folder...',
         localPendingAuto: (dirty, sec) =>

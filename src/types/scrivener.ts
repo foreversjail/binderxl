@@ -301,3 +301,5 @@ export interface EditorSettings {
 
 export type MobilePane = 'library' | 'sheets' | 'editor';
 export type DesktopLayoutMode = 'three-pane' | 'two-pane' | 'editor-only';
+export type SplitDirection = 'vertical' | 'horizontal';
+export type SplitPaneSlot = 'primary' | 'secondary';

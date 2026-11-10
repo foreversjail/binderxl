@@ -13,6 +13,7 @@ export {
   touchBinderItemModifiedInScrivx,
   moveBinderItemInScrivx,
   reorderBinderItemInScrivx,
+  moveBinderItemToFolderInScrivx,
   deleteBinderItemInScrivx,
   emptyTrashInScrivx,
 } from './scrivxParser';

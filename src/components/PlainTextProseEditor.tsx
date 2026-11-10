@@ -4,7 +4,7 @@ import {
   useImperativeHandle,
   useRef,
 } from 'react';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import {
   EditorView,
   keymap,
@@ -19,10 +19,19 @@ import {
 } from '@codemirror/commands';
 import { createSmartPunctuationExtension } from '../lib/editor/smartPunctuation';
 import { createParagraphFocusExtension } from '../lib/editor/paragraphFocusExtension';
+import {
+  createSearchHighlightExtension,
+  EMPTY_SEARCH_HIGHLIGHT,
+  SearchHighlightState,
+  setSearchHighlightEffect,
+  TextMatchRange,
+} from '../lib/editor/searchHighlightExtension';
 
 export interface PlainTextProseEditorHandle {
   focus: () => void;
   getView: () => EditorView | null;
+  replaceRange: (from: number, to: number, insert: string) => void;
+  replaceAllRanges: (ranges: TextMatchRange[], insert: string) => void;
 }
 
 interface PlainTextProseEditorProps {
@@ -30,6 +39,7 @@ interface PlainTextProseEditorProps {
   placeholder?: string;
   smartPunctuation?: boolean;
   paragraphFocus?: boolean;
+  searchHighlight?: SearchHighlightState;
   onChange: (nextPlainText: string) => void;
   onUserTyping?: () => void;
   onCaretActivity?: (view: EditorView) => void;
@@ -71,6 +81,7 @@ const minimalBaseTheme = EditorView.theme({
  * - Real-time Smart Punctuation (`...` -> `…`, `--` -> `―`, smart quotes `“”‘’`)
  * - Paragraph Focus (`cm-active-paragraph` decoration)
  * - Caret activity reporting for Typewriter Scrolling
+ * - In-document Find & Replace highlight decorations & Undo-safe range replacement
  */
 export const PlainTextProseEditor = forwardRef<
   PlainTextProseEditorHandle,
@@ -82,6 +93,7 @@ export const PlainTextProseEditor = forwardRef<
       placeholder = '여기에 문장을 적어 내려가세요...',
       smartPunctuation = true,
       paragraphFocus = false,
+      searchHighlight = EMPTY_SEARCH_HIGHLIGHT,
       onChange,
       onUserTyping,
       onCaretActivity,
@@ -112,6 +124,27 @@ export const PlainTextProseEditor = forwardRef<
         viewRef.current?.focus();
       },
       getView: () => viewRef.current,
+      replaceRange: (from: number, to: number, insert: string) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const docLen = view.state.doc.length;
+        const safeFrom = Math.max(0, Math.min(from, docLen));
+        const safeTo = Math.max(safeFrom, Math.min(to, docLen));
+        view.dispatch({
+          changes: { from: safeFrom, to: safeTo, insert },
+          selection: EditorSelection.cursor(safeFrom + insert.length),
+        });
+      },
+      replaceAllRanges: (ranges: TextMatchRange[], insert: string) => {
+        const view = viewRef.current;
+        if (!view || ranges.length === 0) return;
+        const docLen = view.state.doc.length;
+        const changes = ranges
+          .filter((r) => r.from >= 0 && r.to <= docLen && r.from <= r.to)
+          .map((r) => ({ from: r.from, to: r.to, insert }));
+        if (changes.length === 0) return;
+        view.dispatch({ changes });
+      },
     }));
 
     useEffect(() => {
@@ -169,6 +202,7 @@ export const PlainTextProseEditor = forwardRef<
           paraFocusCompartmentRef.current.of(
             createParagraphFocusExtension(paragraphFocus)
           ),
+          createSearchHighlightExtension(),
           plainTextPasteHandler,
           keymap.of([
             { key: 'Tab', run: insertTab },
@@ -186,6 +220,12 @@ export const PlainTextProseEditor = forwardRef<
 
       viewRef.current = view;
 
+      if (searchHighlight.query) {
+        view.dispatch({
+          effects: setSearchHighlightEffect.of(searchHighlight),
+        });
+      }
+
       return () => {
         view.destroy();
         viewRef.current = null;
@@ -194,7 +234,7 @@ export const PlainTextProseEditor = forwardRef<
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Dynamically reconfigure Smart Punctuation on toggle
+    // Dynamically reconfigure placeholder on locale change
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
@@ -205,6 +245,7 @@ export const PlainTextProseEditor = forwardRef<
       });
     }, [placeholder]);
 
+    // Dynamically reconfigure Smart Punctuation on toggle
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
@@ -226,13 +267,32 @@ export const PlainTextProseEditor = forwardRef<
       });
     }, [paragraphFocus]);
 
-    // Synchronize external document resets without disturbing IME composition
+    // Dynamically update Find & Replace match highlight decorations
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: setSearchHighlightEffect.of(searchHighlight),
+      });
+    }, [
+      searchHighlight.query,
+      searchHighlight.caseSensitive,
+      searchHighlight.activeIndex,
+      searchHighlight,
+    ]);
+
+    // Synchronize external document updates (including live Split View edits on the same sheet) without disturbing IME composition
     useEffect(() => {
       const view = viewRef.current;
       if (!view || view.composing) return;
 
       const currentDoc = view.state.doc.toString();
       if (currentDoc !== value) {
+        const prevAnchor = view.state.selection.main.anchor;
+        const prevHead = view.state.selection.main.head;
+        const nextAnchor = Math.min(prevAnchor, value.length);
+        const nextHead = Math.min(prevHead, value.length);
+
         isApplyingExternalRef.current = true;
         view.dispatch({
           changes: {
@@ -240,6 +300,7 @@ export const PlainTextProseEditor = forwardRef<
             to: currentDoc.length,
             insert: value,
           },
+          selection: EditorSelection.range(nextAnchor, nextHead),
         });
         isApplyingExternalRef.current = false;
       }

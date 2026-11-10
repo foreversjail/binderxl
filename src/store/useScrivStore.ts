@@ -18,6 +18,8 @@ import {
   normalizeAutoSaveIntervalSec,
   normalizeLanguagePreference,
   RecentLocalProject,
+  SplitDirection,
+  SplitPaneSlot,
   StorageBackendKind,
   SyncConflictInfo,
   SyncItemKind,
@@ -53,6 +55,7 @@ import {
   encodePlainTextToRtf,
   formatScrivenerTimestamp,
   moveBinderItemInScrivx,
+  moveBinderItemToFolderInScrivx,
   parseScrivx,
   renameBinderItemInScrivx,
   reorderBinderItemInScrivx,
@@ -110,6 +113,7 @@ import {
   StorageProvider,
 } from '../lib/storage';
 import {
+  collectAllTextSheetsWithFolders,
   findFirstTextSheet,
   findItemByUuid,
   findParentOfItem,
@@ -383,6 +387,40 @@ function resolveDocFileRef(
   return entry.notesFileId;
 }
 
+function pickFallbackSecondarySheetId(
+  binder: BinderItem[],
+  primarySheetId: string | null,
+  preferredFolderId?: string | null
+): string | null {
+  const allSheets = collectAllTextSheetsWithFolders(binder, {
+    includeTrash: false,
+  });
+  if (allSheets.length === 0) return null;
+
+  if (preferredFolderId) {
+    const siblingMatch = allSheets.find(
+      (entry) =>
+        entry.sheet.uuid !== primarySheetId &&
+        entry.folderTrail.some((f) => f.uuid === preferredFolderId)
+    );
+    if (siblingMatch) return siblingMatch.sheet.uuid;
+  }
+
+  const otherSheet = allSheets.find(
+    (entry) => entry.sheet.uuid !== primarySheetId
+  );
+  if (otherSheet) return otherSheet.sheet.uuid;
+
+  if (
+    primarySheetId &&
+    allSheets.some((entry) => entry.sheet.uuid === primarySheetId)
+  ) {
+    return primarySheetId;
+  }
+
+  return allSheets[0].sheet.uuid;
+}
+
 interface ScrivStoreState {
   isHydrated: boolean;
   projectName: string;
@@ -422,6 +460,12 @@ interface ScrivStoreState {
   // Navigation & UI states
   activeMobilePane: MobilePane;
   desktopLayout: DesktopLayoutMode;
+  isProjectSearchOpen: boolean;
+  projectSearchQuery: string;
+  isSplitView: boolean;
+  splitDirection: SplitDirection;
+  secondarySheetId: string | null;
+  activeSplitPane: SplitPaneSlot;
   isDistractionFree: boolean;
   isInspectorOpen: boolean;
   isSettingsOpen: boolean;
@@ -497,11 +541,23 @@ interface ScrivStoreState {
 
   // Navigation actions
   selectFolder: (folderUuid: string, switchMobilePane?: boolean) => void;
-  selectSheet: (sheetUuid: string, switchMobilePane?: boolean) => void;
+  selectSheet: (
+    sheetUuid: string,
+    switchMobilePane?: boolean,
+    targetSlot?: SplitPaneSlot
+  ) => void;
   toggleFolderExpand: (folderUuid: string) => void;
   setMobilePane: (pane: MobilePane) => void;
   toggleSidebarFromEditor: () => void;
   setDesktopLayout: (mode: DesktopLayoutMode) => void;
+  setProjectSearchOpen: (open: boolean) => void;
+  setProjectSearchQuery: (query: string) => void;
+  toggleSplitView: () => void;
+  setSplitView: (enabled: boolean) => void;
+  setSplitDirection: (direction: SplitDirection) => void;
+  setSecondarySheet: (sheetUuid: string | null) => void;
+  setActiveSplitPane: (slot: SplitPaneSlot) => void;
+  openInSplitView: (sheetUuid: string) => void;
   setDistractionFree: (active: boolean) => void;
   toggleInspector: () => void;
   setInspectorOpen: (open: boolean) => void;
@@ -519,6 +575,14 @@ interface ScrivStoreState {
     targetUuid: string,
     position: 'before' | 'after'
   ) => void;
+  moveBinderItemToFolder: (
+    uuid: string,
+    destinationFolderUuid: string | null
+  ) => boolean;
+  restoreBinderItemFromTrash: (
+    uuid: string,
+    destinationFolderUuid?: string
+  ) => boolean;
   emptyTrash: () => void;
 
   // Document & Editor actions (backed by Windows Korean RTF codec)
@@ -584,6 +648,12 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
 
   activeMobilePane: 'library',
   desktopLayout: 'three-pane',
+  isProjectSearchOpen: false,
+  projectSearchQuery: '',
+  isSplitView: false,
+  splitDirection: 'vertical',
+  secondarySheetId: null,
+  activeSplitPane: 'primary',
   isDistractionFree: false,
   isInspectorOpen: false,
   isSettingsOpen: false,
@@ -1409,6 +1479,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       ],
       selectedFolderId: INITIAL_DRAFT_ID,
       selectedSheetId: INITIAL_SHEET_ID,
+      isSplitView: false,
+      secondarySheetId: null,
+      activeSplitPane: 'primary',
+      isProjectSearchOpen: false,
+      projectSearchQuery: '',
       isDistractionFree: false,
       driveStatus: {
         connected: true,
@@ -1705,6 +1780,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       selectedFolderId: firstRoot?.uuid ?? '',
       selectedSheetId: firstSheet?.uuid ?? null,
       expandedFolderIds: loaded.binder.slice(0, 2).map((b) => b.uuid),
+      isSplitView: false,
+      secondarySheetId: null,
+      activeSplitPane: 'primary',
+      isProjectSearchOpen: false,
+      projectSearchQuery: '',
       isDistractionFree: false,
       isProjectExplorerOpen: false,
       driveStatus: {
@@ -1945,6 +2025,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         selectedFolderId: parsed.binder[0]?.uuid ?? '',
         selectedSheetId: findFirstTextSheet(parsed.binder[0])?.uuid ?? null,
         expandedFolderIds: parsed.binder.slice(0, 2).map((b) => b.uuid),
+        isSplitView: false,
+        secondarySheetId: null,
+        activeSplitPane: 'primary',
+        isProjectSearchOpen: false,
+        projectSearchQuery: '',
         isProjectExplorerOpen: false,
       });
       return;
@@ -1977,6 +2062,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       selectedFolderId: firstRoot?.uuid ?? '',
       selectedSheetId: firstSheet?.uuid ?? null,
       expandedFolderIds: loaded.binder.slice(0, 2).map((b) => b.uuid),
+      isSplitView: false,
+      secondarySheetId: null,
+      activeSplitPane: 'primary',
+      isProjectSearchOpen: false,
+      projectSearchQuery: '',
       isDistractionFree: false,
       isProjectExplorerOpen: false,
       driveStatus: {
@@ -2042,6 +2132,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         selectedFolderId: parsed.binder[0]?.uuid ?? '',
         selectedSheetId: findFirstTextSheet(parsed.binder[0])?.uuid ?? null,
         expandedFolderIds: parsed.binder.slice(0, 2).map((b) => b.uuid),
+        isSplitView: false,
+        secondarySheetId: null,
+        activeSplitPane: 'primary',
+        isProjectSearchOpen: false,
+        projectSearchQuery: '',
         isProjectExplorerOpen: false,
       });
       return;
@@ -2074,6 +2169,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       selectedFolderId: firstRoot?.uuid ?? '',
       selectedSheetId: firstSheet?.uuid ?? null,
       expandedFolderIds: loaded.binder.slice(0, 2).map((b) => b.uuid),
+      isSplitView: false,
+      secondarySheetId: null,
+      activeSplitPane: 'primary',
+      isProjectSearchOpen: false,
+      projectSearchQuery: '',
       isDistractionFree: false,
       isProjectExplorerOpen: false,
       dropboxStatus: {
@@ -2920,10 +3020,34 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     });
   },
 
-  selectSheet: (sheetUuid, switchMobilePane = true) => {
+  selectSheet: (sheetUuid, switchMobilePane = true, targetSlot) => {
     const state = get();
     const item = findItemByUuid(state.binder, sheetUuid);
     if (!item || item.type !== 'Text') return;
+
+    const isMobileViewport =
+      typeof window !== 'undefined' && window.innerWidth < 768;
+    const effectiveSlot: SplitPaneSlot =
+      targetSlot ??
+      (!isMobileViewport && state.isSplitView
+        ? state.activeSplitPane
+        : 'primary');
+
+    if (effectiveSlot === 'secondary' && state.isSplitView) {
+      const switchingSecondary =
+        state.secondarySheetId !== sheetUuid &&
+        countDirtyItems(state.syncItems) > 0;
+      set({
+        secondarySheetId: sheetUuid,
+        activeSplitPane: 'secondary',
+        isDistractionFree: false,
+      });
+      get().persistSnapshot({
+        scheduleSync: false,
+        immediateSync: switchingSecondary && state.settings.autoSaveEnabled,
+      });
+      return;
+    }
 
     const switchingDocument =
       state.selectedSheetId !== sheetUuid &&
@@ -2998,6 +3122,129 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
 
   setSettingsOpen: (open) => {
     set({ isSettingsOpen: open });
+  },
+
+  setProjectSearchOpen: (open) => {
+    set((state) => {
+      if (!open) {
+        return {
+          isProjectSearchOpen: false,
+          projectSearchQuery: '',
+        };
+      }
+      const isMobileViewport =
+        typeof window !== 'undefined' && window.innerWidth < 768;
+      return {
+        isProjectSearchOpen: true,
+        isDistractionFree: false,
+        activeMobilePane: isMobileViewport ? 'sheets' : state.activeMobilePane,
+        desktopLayout:
+          !isMobileViewport && state.desktopLayout === 'editor-only'
+            ? 'two-pane'
+            : state.desktopLayout,
+      };
+    });
+  },
+
+  setProjectSearchQuery: (query) => {
+    set({ projectSearchQuery: query });
+  },
+
+  toggleSplitView: () => {
+    set((state) => {
+      const nextEnabled = !state.isSplitView;
+      if (!nextEnabled) {
+        return {
+          isSplitView: false,
+          activeSplitPane: 'primary',
+          isDistractionFree: false,
+        };
+      }
+
+      let primaryId = state.selectedSheetId;
+      if (!primaryId || !findItemByUuid(state.binder, primaryId)) {
+        const allSheets = collectAllTextSheetsWithFolders(state.binder, {
+          includeTrash: false,
+        });
+        primaryId = allSheets[0]?.sheet.uuid ?? null;
+      }
+
+      const existingSecondary =
+        state.secondarySheetId &&
+        findItemByUuid(state.binder, state.secondarySheetId)?.type === 'Text' &&
+        !isInsideTrash(state.binder, state.secondarySheetId)
+          ? state.secondarySheetId
+          : null;
+
+      const resolvedSecondary =
+        existingSecondary ??
+        pickFallbackSecondarySheetId(
+          state.binder,
+          primaryId,
+          state.selectedFolderId
+        );
+
+      return {
+        isSplitView: true,
+        selectedSheetId: primaryId,
+        secondarySheetId: resolvedSecondary,
+        activeSplitPane: 'secondary',
+        isDistractionFree: false,
+      };
+    });
+  },
+
+  setSplitView: (enabled) => {
+    const cur = get().isSplitView;
+    if (cur !== enabled) {
+      get().toggleSplitView();
+    }
+  },
+
+  setSplitDirection: (direction) => {
+    set({ splitDirection: direction, isDistractionFree: false });
+  },
+
+  setSecondarySheet: (sheetUuid) => {
+    const state = get();
+    if (sheetUuid) {
+      const target = findItemByUuid(state.binder, sheetUuid);
+      if (!target || target.type !== 'Text') return;
+    }
+    set({
+      secondarySheetId: sheetUuid,
+      isDistractionFree: false,
+    });
+  },
+
+  setActiveSplitPane: (slot) => {
+    set((state) =>
+      state.activeSplitPane === slot ? state : { activeSplitPane: slot }
+    );
+  },
+
+  openInSplitView: (sheetUuid) => {
+    const state = get();
+    const item = findItemByUuid(state.binder, sheetUuid);
+    if (!item || item.type !== 'Text') return;
+
+    let primaryId = state.selectedSheetId;
+    if (!primaryId || !findItemByUuid(state.binder, primaryId)) {
+      primaryId =
+        pickFallbackSecondarySheetId(
+          state.binder,
+          sheetUuid,
+          state.selectedFolderId
+        ) ?? sheetUuid;
+    }
+
+    set({
+      isSplitView: true,
+      selectedSheetId: primaryId,
+      secondarySheetId: sheetUuid,
+      activeSplitPane: 'secondary',
+      isDistractionFree: false,
+    });
   },
 
   addRootFolder: (title = '새 폴더') => {
@@ -3212,6 +3459,21 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       }
     }
 
+    let nextSecondarySheetId = state.secondarySheetId;
+    if (nextSecondarySheetId) {
+      const secExists = findItemByUuid(nextBinder, nextSecondarySheetId);
+      const movedSecIntoTrash =
+        !isInsideTrash(state.binder, nextSecondarySheetId) &&
+        isInsideTrash(nextBinder, nextSecondarySheetId);
+      if (!secExists || movedSecIntoTrash) {
+        nextSecondarySheetId = pickFallbackSecondarySheetId(
+          nextBinder,
+          nextSelectedSheetId,
+          nextSelectedFolderId
+        );
+      }
+    }
+
     set({
       rawScrivxXml: nextXml,
       rawFiles: nextRawFiles,
@@ -3220,6 +3482,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       syncItems: nextSyncItems,
       selectedFolderId: nextSelectedFolderId,
       selectedSheetId: nextSelectedSheetId,
+      secondarySheetId: nextSecondarySheetId,
     });
 
     if (state.storageKind === 'local' && state.localProjectRoot) {
@@ -3320,6 +3583,64 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     get().persistSnapshot();
   },
 
+  moveBinderItemToFolder: (uuid, destinationFolderUuid) => {
+    const state = get();
+    const target = findItemByUuid(state.binder, uuid);
+    if (!target || isSystemRootFolder(target.type)) return false;
+
+    const nextXml = moveBinderItemToFolderInScrivx(
+      state.rawScrivxXml,
+      uuid,
+      destinationFolderUuid
+    );
+    if (nextXml === state.rawScrivxXml) return false;
+
+    const nextBinder = parseScrivx(nextXml);
+    const nextSyncItems = markSyncItemDirty(state.syncItems, {
+      key: '__scrivx__',
+      kind: 'scrivx',
+      fileId: resolveScrivxFileRef(state),
+      requiresBackup: true,
+    });
+
+    const destAncestors = destinationFolderUuid
+      ? [
+          ...(getAncestorIds(nextBinder, destinationFolderUuid) ?? []),
+          destinationFolderUuid,
+        ]
+      : [];
+    const nextExpanded = Array.from(
+      new Set([...state.expandedFolderIds, ...destAncestors])
+    );
+
+    set({
+      rawScrivxXml: nextXml,
+      binder: nextBinder,
+      syncItems: nextSyncItems,
+      expandedFolderIds: nextExpanded,
+    });
+
+    get().persistSnapshot();
+    return true;
+  },
+
+  restoreBinderItemFromTrash: (uuid, destinationFolderUuid) => {
+    const state = get();
+    if (!isInsideTrash(state.binder, uuid)) return false;
+
+    const fallbackDraftUuid =
+      state.binder.find((b) => b.type === 'DraftFolder')?.uuid ??
+      state.binder.find((b) => b.type !== 'TrashFolder')?.uuid ??
+      null;
+    const targetFolderUuid =
+      destinationFolderUuid !== undefined
+        ? destinationFolderUuid
+        : fallbackDraftUuid;
+    if (!targetFolderUuid) return false;
+
+    return get().moveBinderItemToFolder(uuid, targetFolderUuid);
+  },
+
   emptyTrash: () => {
     const state = get();
     const trash = state.binder.find((i) => i.type === 'TrashFolder');
@@ -3357,6 +3678,15 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       permanentlyRemovedUuids.includes(state.selectedSheetId)
         ? null
         : state.selectedSheetId;
+    const nextSecondarySheetId =
+      state.secondarySheetId &&
+      permanentlyRemovedUuids.includes(state.secondarySheetId)
+        ? pickFallbackSecondarySheetId(
+            nextBinder,
+            nextSelectedSheetId,
+            nextSelectedFolderId
+          )
+        : state.secondarySheetId;
 
     set({
       rawScrivxXml: nextXml,
@@ -3366,6 +3696,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       syncItems: nextSyncItems,
       selectedFolderId: nextSelectedFolderId,
       selectedSheetId: nextSelectedSheetId,
+      secondarySheetId: nextSecondarySheetId,
     });
 
     if (state.storageKind === 'local' && state.localProjectRoot) {

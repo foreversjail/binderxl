@@ -110,6 +110,147 @@ export function collectAllUuids(item: BinderItem): string[] {
   return result;
 }
 
+/**
+ * Checks whether moving `itemUuid` into `destinationFolderUuid` (or Binder root when `null`)
+ * is structurally valid in Scrivener 3:
+ * - System root folders (Draft, Research, Trash) cannot be moved.
+ * - `destinationFolderUuid === null` (Binder root) is allowed only for `Folder` items.
+ * - Destination cannot be `TrashFolder` or inside `TrashFolder` (use delete for Trash).
+ * - A folder cannot be moved into itself or any of its own descendants.
+ * - Moving to the exact same parent folder is treated as a no-op (`false`).
+ */
+export function canMoveItemToFolder(
+  items: BinderItem[],
+  itemUuid: string,
+  destinationFolderUuid: string | null
+): boolean {
+  const target = findItemByUuid(items, itemUuid);
+  if (!target || isSystemRootFolder(target.type)) {
+    return false;
+  }
+
+  const currentParent = findParentOfItem(items, itemUuid);
+
+  if (destinationFolderUuid === null) {
+    if (target.type !== 'Folder') return false;
+    return currentParent !== null;
+  }
+
+  if (currentParent?.uuid === destinationFolderUuid) {
+    return false;
+  }
+
+  const dest = findItemByUuid(items, destinationFolderUuid);
+  if (!dest || !isFolderType(dest.type) || dest.type === 'TrashFolder') {
+    return false;
+  }
+
+  if (isInsideTrash(items, destinationFolderUuid)) {
+    return false;
+  }
+
+  // Prevent moving a folder into itself or any of its own descendants
+  if (
+    target.uuid === destinationFolderUuid ||
+    findItemByUuid(target.children, destinationFolderUuid) !== null
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+export interface DestinationFolderEntry {
+  folder: BinderItem;
+  depth: number;
+  isCurrentParent: boolean;
+}
+
+/**
+ * Lists all valid non-Trash folders in Binder tree order for the "Move to Folder" picker,
+ * excluding `itemUuid` itself and its descendants.
+ */
+export function listValidDestinationFolders(
+  items: BinderItem[],
+  itemUuid: string
+): DestinationFolderEntry[] {
+  const target = findItemByUuid(items, itemUuid);
+  if (!target || isSystemRootFolder(target.type)) {
+    return [];
+  }
+
+  const currentParent = findParentOfItem(items, itemUuid);
+  const excludedUuids = new Set(
+    target.type === 'Folder' ? collectAllUuids(target) : [target.uuid]
+  );
+
+  const entries: DestinationFolderEntry[] = [];
+
+  const walk = (nodes: BinderItem[], depth: number) => {
+    for (const node of nodes) {
+      if (
+        !isFolderType(node.type) ||
+        node.type === 'TrashFolder' ||
+        excludedUuids.has(node.uuid)
+      ) {
+        continue;
+      }
+      entries.push({
+        folder: node,
+        depth,
+        isCurrentParent: currentParent?.uuid === node.uuid,
+      });
+      if (node.children.length > 0) {
+        walk(node.children, depth + 1);
+      }
+    }
+  };
+
+  walk(items, 0);
+  return entries;
+}
+
+export interface SheetWithFolderTrail {
+  sheet: BinderItem;
+  folderTrail: BinderItem[];
+  inTrash: boolean;
+}
+
+/**
+ * Collects all `Text` sheets in Binder order with their ancestor folder trail.
+ */
+export function collectAllTextSheetsWithFolders(
+  items: BinderItem[],
+  options: { includeTrash?: boolean } = {}
+): SheetWithFolderTrail[] {
+  const results: SheetWithFolderTrail[] = [];
+
+  const walk = (
+    nodes: BinderItem[],
+    trail: BinderItem[],
+    insideTrash: boolean
+  ) => {
+    for (const node of nodes) {
+      const nodeInTrash = insideTrash || node.type === 'TrashFolder';
+      if (nodeInTrash && !options.includeTrash) {
+        continue;
+      }
+      if (node.type === 'Text') {
+        results.push({
+          sheet: node,
+          folderTrail: trail,
+          inTrash: nodeInTrash,
+        });
+      } else if (node.children.length > 0) {
+        walk(node.children, [...trail, node], nodeInTrash);
+      }
+    }
+  };
+
+  walk(items, [], false);
+  return results;
+}
+
 export function insertChildIntoTree(
   items: BinderItem[],
   parentUuid: string,

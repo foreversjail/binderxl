@@ -43,6 +43,7 @@ export const App: React.FC = () => {
   const activeMobilePane = useScrivStore((s) => s.activeMobilePane);
   const setMobilePane = useScrivStore((s) => s.setMobilePane);
   const desktopLayout = useScrivStore((s) => s.desktopLayout);
+  const setProjectSearchOpen = useScrivStore((s) => s.setProjectSearchOpen);
   const isSettingsOpen = useScrivStore((s) => s.isSettingsOpen);
   const isProjectExplorerOpen = useScrivStore((s) => s.isProjectExplorerOpen);
   const activeConflict = useScrivStore((s) => s.activeConflict);
@@ -61,6 +62,18 @@ export const App: React.FC = () => {
       document.documentElement.lang = locale;
     }
   }, [locale]);
+
+  // Global shortcut: Ctrl/Cmd + Shift + F opens Project-wide Integrated Search
+  useEffect(() => {
+    const handleGlobalSearchShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setProjectSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalSearchShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalSearchShortcut);
+  }, [setProjectSearchOpen]);
 
   // Step 6 Section 2: Android Back Button / Gesture (`[에디터(3단) -> 문서 목록(2단) -> 바인더(1단)]`)
   useAndroidBackNavigation({ enabled: isMobile });

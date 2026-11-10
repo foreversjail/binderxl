@@ -189,6 +189,20 @@ function isElementInsideTrash(binderItemEl: Element): boolean {
   return false;
 }
 
+function isElementSelfOrDescendant(
+  candidateEl: Element,
+  ancestorEl: Element
+): boolean {
+  let cursor: Element | null = candidateEl;
+  while (cursor) {
+    if (cursor === ancestorEl) {
+      return true;
+    }
+    cursor = cursor.parentElement;
+  }
+  return false;
+}
+
 function createBinderItemElement(
   doc: XMLDocument,
   item: {
@@ -483,6 +497,120 @@ export function reorderBinderItemInScrivx(
     const afterTarget = siblings[targetIdx + 1] ?? null;
     container.insertBefore(draggedEl, afterTarget);
   }
+
+  return serializeXmlDocument(doc, xmlDecl);
+}
+
+/**
+ * Moves a BinderItem (sheet or subfolder, including items inside TrashFolder for restoration)
+ * into a destination folder (`destinationFolderUuid`), or to the Binder root (`null`, Folder only).
+ * Preserves the full XML subtree, cleans up empty <Children> containers, and guards against
+ * moving system root folders, moving into Trash, or moving a folder into its own descendants.
+ */
+export function moveBinderItemToFolderInScrivx(
+  xmlContent: string,
+  uuid: string,
+  destinationFolderUuid: string | null,
+  modified: string = formatScrivenerTimestamp()
+): string {
+  const { doc, xmlDecl } = parseXmlDocument(xmlContent);
+  const binderEl = getDirectChildByTag(doc.documentElement, 'Binder');
+  if (!binderEl) return xmlContent;
+
+  const targetEl = findBinderItemElementByUuid(binderEl, uuid);
+  if (!targetEl) return xmlContent;
+
+  const itemType = targetEl.getAttribute('Type');
+  if (
+    itemType === 'DraftFolder' ||
+    itemType === 'ResearchFolder' ||
+    itemType === 'TrashFolder'
+  ) {
+    return xmlContent;
+  }
+
+  const cleanupEmptyChildrenContainer = (container: Element | null) => {
+    if (
+      container &&
+      container.tagName === 'Children' &&
+      getDirectChildrenByTag(container, 'BinderItem').length === 0
+    ) {
+      const ownerItem = container.parentElement;
+      container.parentElement?.removeChild(container);
+      if (ownerItem && ownerItem.tagName === 'BinderItem') {
+        ownerItem.setAttribute('Modified', modified);
+      }
+    } else if (
+      container &&
+      container.tagName === 'Children' &&
+      container.parentElement?.tagName === 'BinderItem'
+    ) {
+      container.parentElement.setAttribute('Modified', modified);
+    }
+  };
+
+  const oldParentContainer = targetEl.parentElement;
+
+  if (destinationFolderUuid === null) {
+    if (itemType !== 'Folder' || oldParentContainer === binderEl) {
+      return xmlContent;
+    }
+
+    oldParentContainer?.removeChild(targetEl);
+    cleanupEmptyChildrenContainer(oldParentContainer);
+    targetEl.setAttribute('Modified', modified);
+
+    const rootItems = getDirectChildrenByTag(binderEl, 'BinderItem');
+    const trashEl = rootItems.find(
+      (el) => el.getAttribute('Type') === 'TrashFolder'
+    );
+    if (trashEl) {
+      binderEl.insertBefore(targetEl, trashEl);
+    } else {
+      binderEl.appendChild(targetEl);
+    }
+
+    return serializeXmlDocument(doc, xmlDecl);
+  }
+
+  const destEl = findBinderItemElementByUuid(binderEl, destinationFolderUuid);
+  if (!destEl) return xmlContent;
+
+  const destType = destEl.getAttribute('Type');
+  if (
+    destType !== 'DraftFolder' &&
+    destType !== 'ResearchFolder' &&
+    destType !== 'Folder'
+  ) {
+    return xmlContent;
+  }
+
+  if (isElementInsideTrash(destEl)) {
+    return xmlContent;
+  }
+
+  if (isElementSelfOrDescendant(destEl, targetEl)) {
+    return xmlContent;
+  }
+
+  if (
+    oldParentContainer?.tagName === 'Children' &&
+    oldParentContainer.parentElement === destEl
+  ) {
+    return xmlContent;
+  }
+
+  oldParentContainer?.removeChild(targetEl);
+  cleanupEmptyChildrenContainer(oldParentContainer);
+
+  targetEl.setAttribute('Modified', modified);
+  let destChildrenEl = getDirectChildByTag(destEl, 'Children');
+  if (!destChildrenEl) {
+    destChildrenEl = doc.createElement('Children');
+    destEl.appendChild(destChildrenEl);
+  }
+  destChildrenEl.appendChild(targetEl);
+  destEl.setAttribute('Modified', modified);
 
   return serializeXmlDocument(doc, xmlDecl);
 }
