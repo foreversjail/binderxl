@@ -105,7 +105,7 @@ jobs:
           if [ ! -d "src-tauri/gen/android" ]; then
             npx tauri android init --ci --skip-targets-install
           fi
-          npx tauri icon src/assets/icon.jpg --ios-color "#6BB4C5"
+          npx tauri icon src/assets/icon.png --ios-color "#6BB4C5"
           for bg_xml in \
             "src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml" \
             "src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml"; do
