@@ -285,7 +285,8 @@ function getDemoNodes(): Map<string, VirtualDriveNode> {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const saved = window.localStorage.getItem(DEMO_FS_STORAGE_KEY);
-      if (saved) {\n        const parsed = JSON.parse(saved) as VirtualDriveNode[];
+      if (saved) {
+        const parsed = JSON.parse(saved) as VirtualDriveNode[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           demoNodes = new Map(parsed.map((n) => [n.id, n]));
           return demoNodes;
