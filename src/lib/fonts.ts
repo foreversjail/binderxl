@@ -1,4 +1,4 @@
-import { CustomFontMeta, FontOption } from '../types/scrivener';
+import { AppLocale, CustomFontMeta, FontOption } from '../types/scrivener';
 import {
   deleteCustomFontFromDb,
   loadAllCustomFontsFromDb,
@@ -7,7 +7,7 @@ import {
 } from './db';
 
 /**
- * 7 Built-in Representative Korean/Global Writing Fonts
+ * 7 Built-in Korean Writing Fonts (Default set shown when UI language is Korean)
  */
 export const BUILTIN_FONTS: FontOption[] = [
   {
@@ -59,6 +59,77 @@ export const BUILTIN_FONTS: FontOption[] = [
     category: 'serif',
   },
 ];
+
+/**
+ * 6 Representative English Writing & Literary Fonts
+ * (Shown alongside Pretendard when UI language is English; hidden when Korean)
+ */
+export const ENGLISH_ADDITIONAL_FONTS: FontOption[] = [
+  {
+    id: 'inter',
+    name: 'Inter',
+    cssFamily:
+      '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    category: 'sans',
+  },
+  {
+    id: 'open-sans',
+    name: 'Open Sans',
+    cssFamily:
+      '"Open Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    category: 'sans',
+  },
+  {
+    id: 'lora',
+    name: 'Lora',
+    cssFamily: '"Lora", Georgia, "Times New Roman", serif',
+    category: 'serif',
+  },
+  {
+    id: 'merriweather',
+    name: 'Merriweather',
+    cssFamily: '"Merriweather", Georgia, "Times New Roman", serif',
+    category: 'serif',
+  },
+  {
+    id: 'libre-baskerville',
+    name: 'Libre Baskerville',
+    cssFamily:
+      '"Libre Baskerville", Baskerville, "Baskerville Old Face", Georgia, serif',
+    category: 'serif',
+  },
+  {
+    id: 'eb-garamond',
+    name: 'EB Garamond',
+    cssFamily: '"EB Garamond", Garamond, "Apple Garamond", Georgia, serif',
+    category: 'serif',
+  },
+];
+
+/**
+ * 7 Built-in English Writing Fonts: Pretendard (default) + 6 representative English fonts
+ */
+export const ENGLISH_BUILTIN_FONTS: FontOption[] = [
+  BUILTIN_FONTS[0],
+  ...ENGLISH_ADDITIONAL_FONTS,
+];
+
+/**
+ * Complete registry of all built-in fonts across locales for CSS resolution
+ */
+export const ALL_BUILTIN_FONTS: FontOption[] = [
+  ...BUILTIN_FONTS,
+  ...ENGLISH_ADDITIONAL_FONTS,
+];
+
+/**
+ * Returns the built-in font list tailored to the active UI language:
+ * - `'ko'`: Existing 7 Korean fonts (English-only fonts hidden)
+ * - `'en'`: Pretendard + 6 representative English fonts (other Korean fonts hidden)
+ */
+export function getBuiltInFontsForLocale(locale: AppLocale): FontOption[] {
+  return locale === 'en' ? ENGLISH_BUILTIN_FONTS : BUILTIN_FONTS;
+}
 
 const registeredCustomFaces = new Map<string, FontFace>();
 
@@ -191,13 +262,13 @@ export async function removeCustomFont(id: string): Promise<void> {
 }
 
 /**
- * Resolves a fontId (built-in or custom) into a full CSS font-family value.
+ * Resolves a fontId (built-in Korean/English or custom) into a full CSS font-family value.
  */
 export function resolveFontFamilyCss(
   fontId: string,
   customFonts: CustomFontMeta[]
 ): string {
-  const builtIn = BUILTIN_FONTS.find((f) => f.id === fontId);
+  const builtIn = ALL_BUILTIN_FONTS.find((f) => f.id === fontId);
   if (builtIn) {
     return builtIn.cssFamily;
   }
@@ -210,15 +281,20 @@ export function resolveFontFamilyCss(
   return BUILTIN_FONTS[0].cssFamily;
 }
 
-export function getAllFontOptions(customFonts: CustomFontMeta[]): FontOption[] {
+export function getAllFontOptions(
+  customFonts: CustomFontMeta[],
+  locale: AppLocale = 'ko'
+): FontOption[] {
+  const builtInForLocale = getBuiltInFontsForLocale(locale);
+  const customTag = locale === 'en' ? 'Custom' : '커스텀';
   const customOptions: FontOption[] = customFonts.map((c) => ({
     id: c.id,
-    name: `${c.name} (커스텀)`,
+    name: `${c.name} (${customTag})`,
     cssFamily: `"${c.cssFamily}", sans-serif`,
     category: 'custom',
     isCustom: true,
     fileName: c.fileName,
   }));
 
-  return [...BUILTIN_FONTS, ...customOptions];
+  return [...builtInForLocale, ...customOptions];
 }

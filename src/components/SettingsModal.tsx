@@ -24,7 +24,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { BUILTIN_FONTS } from '../lib/fonts';
+import { getBuiltInFontsForLocale } from '../lib/fonts';
 import { useI18n } from '../lib/i18n';
 import { getScrivenerPaths } from '../lib/scrivener';
 import { DisallowedNonLocalUriError } from '../lib/storage';
@@ -500,6 +500,8 @@ export const SettingsModal: React.FC = () => {
 
   if (!isSettingsOpen) return null;
 
+  const visibleBuiltInFonts = getBuiltInFontsForLocale(locale);
+
   const isCustomPresetSelected = Boolean(
     activePresetId && customPresets.some((p) => p.id === activePresetId)
   );
@@ -947,14 +949,17 @@ export const SettingsModal: React.FC = () => {
 
               <div className="h-px bg-[var(--divider)]" />
 
-              {/* 3) Font Selection: 7 Built-in Fonts + Custom Font (.ttf, .otf) Loader */}
+              {/* 3) Font Selection: Locale-tailored 7 Built-in Fonts + Custom Font (.ttf, .otf) Loader */}
               <section className="space-y-2.5">
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   {t.settings.theme.fontHeading}
                 </label>
 
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {BUILTIN_FONTS.map((font) => {
+                <div
+                  data-testid="builtin-font-grid"
+                  className="grid grid-cols-1 gap-1.5 sm:grid-cols-2"
+                >
+                  {visibleBuiltInFonts.map((font) => {
                     const selected = activeConfig.fontId === font.id;
                     const displayFontName =
                       t.settings.theme.builtInFontNames[font.id] ?? font.name;
@@ -962,6 +967,7 @@ export const SettingsModal: React.FC = () => {
                       <button
                         key={font.id}
                         type="button"
+                        data-font-id={font.id}
                         onClick={() => updateConfig({ fontId: font.id })}
                         style={{ fontFamily: font.cssFamily }}
                         className={`flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-left text-xs transition-all ${

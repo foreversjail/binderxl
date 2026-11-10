@@ -17,6 +17,7 @@ import {
   createDefaultSettings,
   useScrivStore,
 } from '../../../store/useScrivStore';
+import { useThemeStudioStore } from '../../../store/useThemeStudioStore';
 import { formatCounter } from '../../../utils/treeUtils';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -167,6 +168,97 @@ describe('Multi-language i18n (Korean / English only, auto-initialized from syst
       'Open Scrivener Project · Select Storage'
     );
     expect(container.textContent).toContain('Connect Google Drive');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('shows Pretendard + 6 English fonts (hiding other Korean fonts) when English is active, and shows only the 7 Korean fonts (hiding English fonts) when Korean is active', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    useScrivStore.getState().updateSettings({ language: 'en' });
+    useScrivStore.getState().setSettingsOpen(true);
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const getVisibleFontIds = () =>
+      Array.from(
+        container.querySelectorAll('[data-testid="builtin-font-grid"] [data-font-id]')
+      ).map((el) => el.getAttribute('data-font-id'));
+
+    const getVisibleFontLabels = () =>
+      Array.from(
+        container.querySelectorAll('[data-testid="builtin-font-grid"] [data-font-id]')
+      ).map((el) => el.textContent?.trim());
+
+    // 1) English active: Pretendard + 6 representative English fonts; other Korean fonts hidden
+    expect(getVisibleFontIds()).toEqual([
+      'pretendard',
+      'inter',
+      'open-sans',
+      'lora',
+      'merriweather',
+      'libre-baskerville',
+      'eb-garamond',
+    ]);
+    expect(getVisibleFontLabels()).toEqual([
+      'Pretendard',
+      'Inter',
+      'Open Sans',
+      'Lora',
+      'Merriweather',
+      'Libre Baskerville',
+      'EB Garamond',
+    ]);
+    expect(container.textContent).not.toContain('RIDIBatang');
+    expect(container.textContent).not.toContain('Nanum Myeongjo');
+    expect(container.textContent).not.toContain('Noto Sans KR');
+    expect(container.textContent).not.toContain('Noto Serif KR');
+    expect(container.textContent).not.toContain('Source Han Sans KR');
+    expect(container.textContent).not.toContain('Source Han Serif KR');
+
+    // Selecting an English font updates activeConfig.fontId cleanly
+    const loraBtn = container.querySelector(
+      '[data-font-id="lora"]'
+    ) as HTMLButtonElement;
+    await act(async () => {
+      loraBtn.click();
+    });
+    expect(useThemeStudioStore.getState().activeConfig.fontId).toBe('lora');
+
+    // 2) Switch to Korean ('ko'): existing 7 Korean fonts shown; English-only fonts hidden
+    await act(async () => {
+      useScrivStore.getState().updateSettings({ language: 'ko' });
+    });
+
+    expect(getVisibleFontIds()).toEqual([
+      'pretendard',
+      'ridibatang',
+      'nanum-myeongjo',
+      'noto-sans-kr',
+      'noto-serif-kr',
+      'source-han-sans-kr',
+      'source-han-serif-kr',
+    ]);
+    expect(getVisibleFontLabels()).toEqual([
+      '프리텐다드 (Pretendard)',
+      '리디바탕 (RIDIBatang)',
+      '나눔명조 (Nanum Myeongjo)',
+      'Noto Sans KR',
+      'Noto Serif KR',
+      '본고딕 (Source Han Sans KR)',
+      '본명조 (Source Han Serif KR)',
+    ]);
+    expect(container.textContent).not.toContain('Open Sans');
+    expect(container.textContent).not.toContain('Merriweather');
+    expect(container.textContent).not.toContain('Libre Baskerville');
+    expect(container.textContent).not.toContain('EB Garamond');
 
     await act(async () => {
       root.unmount();

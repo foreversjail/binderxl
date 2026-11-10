@@ -3,6 +3,9 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import {
   BUILTIN_FONTS,
+  ENGLISH_ADDITIONAL_FONTS,
+  ENGLISH_BUILTIN_FONTS,
+  getBuiltInFontsForLocale,
   importCustomFontFile,
   resolveFontFamilyCss,
 } from '../../fonts';
@@ -26,9 +29,9 @@ describe('Step 3: Theme & Typography Preset Studio and Font System', () => {
     });
   });
 
-  it('provides all 7 required built-in Korean/global fonts', () => {
-    const ids = BUILTIN_FONTS.map((f) => f.id);
-    expect(ids).toEqual([
+  it('provides locale-tailored built-in fonts (7 Korean fonts in ko, Pretendard + 6 English fonts in en)', () => {
+    const koIds = BUILTIN_FONTS.map((f) => f.id);
+    expect(koIds).toEqual([
       'pretendard',
       'ridibatang',
       'nanum-myeongjo',
@@ -37,11 +40,28 @@ describe('Step 3: Theme & Typography Preset Studio and Font System', () => {
       'source-han-sans-kr',
       'source-han-serif-kr',
     ]);
+    expect(getBuiltInFontsForLocale('ko').map((f) => f.id)).toEqual(koIds);
+
+    expect(ENGLISH_ADDITIONAL_FONTS).toHaveLength(6);
+    const enIds = getBuiltInFontsForLocale('en').map((f) => f.id);
+    expect(enIds).toEqual([
+      'pretendard',
+      'inter',
+      'open-sans',
+      'lora',
+      'merriweather',
+      'libre-baskerville',
+      'eb-garamond',
+    ]);
+    expect(ENGLISH_BUILTIN_FONTS.map((f) => f.id)).toEqual(enIds);
 
     expect(resolveFontFamilyCss('ridibatang', [])).toContain('RIDIBatang');
     expect(resolveFontFamilyCss('source-han-serif-kr', [])).toContain(
       'Source Han Serif KR'
     );
+    expect(resolveFontFamilyCss('inter', [])).toContain('Inter');
+    expect(resolveFontFamilyCss('lora', [])).toContain('Lora');
+    expect(resolveFontFamilyCss('eb-garamond', [])).toContain('EB Garamond');
   });
 
   it('applies real-time CSS Custom Properties (--para-spacing, --text-indent, colors, font) to documentElement', () => {

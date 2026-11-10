@@ -158,7 +158,13 @@ export type BuiltInFontId =
   | 'noto-sans-kr'
   | 'noto-serif-kr'
   | 'source-han-sans-kr'
-  | 'source-han-serif-kr';
+  | 'source-han-serif-kr'
+  | 'inter'
+  | 'open-sans'
+  | 'lora'
+  | 'merriweather'
+  | 'libre-baskerville'
+  | 'eb-garamond';
 
 export interface FontOption {
   id: string;
