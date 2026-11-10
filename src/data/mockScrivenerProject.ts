@@ -18,7 +18,7 @@ export const EMPTY_PROJECT_NAME = '열린 프로젝트 없음';
  * standard system root folders (Draft, Research, Trash) with zero dummy items.
  */
 export const EMPTY_SCRIVX_XML = `<?xml version="1.0" encoding="UTF-8"?>
-<ScrivenerProject Identifier="00000000-0000-4000-8000-000000000000" Version="2.0" Creator="SCRWIN-3.1.5.1" Device="Scrivon" Modified="2026-11-01 00:00:00 +0900" ModID="00000000-0000-4000-8000-000000000001">
+<ScrivenerProject Identifier="00000000-0000-4000-8000-000000000000" Version="2.0" Creator="SCRWIN-3.1.5.1" Device="BinderXL" Modified="2026-11-01 00:00:00 +0900" ModID="00000000-0000-4000-8000-000000000001">
     <Binder>
         <BinderItem UUID="A1000000-0000-4000-8000-000000000001" Type="DraftFolder" Created="2026-11-01 00:00:00 +0900" Modified="2026-11-01 00:00:00 +0900">
             <Title>원고 (Draft)</Title>

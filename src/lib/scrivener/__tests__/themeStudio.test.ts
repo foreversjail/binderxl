@@ -128,7 +128,7 @@ describe('Step 3: Theme & Typography Preset Studio and Font System', () => {
 
     // Verify Zustand persist wrote to localStorage
     const persistedJson = window.localStorage.getItem(
-      'scrivon-theme-studio-v1'
+      'binderxl-theme-studio-v1'
     );
     expect(persistedJson).toContain('심야 리디바탕 22px');
 

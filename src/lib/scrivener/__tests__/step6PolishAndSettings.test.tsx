@@ -249,7 +249,7 @@ describe('Step 6: Unified Settings Modal, Android Back UX, Emergency Flush & Tau
   });
 
   describe('4. Tauri v2 Configuration & Capabilities Integrity', () => {
-    it('configures com.scrivener.ulysses.editor bundle ID, icons, CSP, and Internet + File System capabilities', () => {
+    it('configures com.xl1004.xlbinder bundle ID, icons, CSP, and Internet + File System capabilities', () => {
       const rootDir = path.resolve(__dirname, '../../../../');
       const tauriConfRaw = fs.readFileSync(
         path.join(rootDir, 'src-tauri/tauri.conf.json'),
@@ -262,8 +262,8 @@ describe('Step 6: Unified Settings Modal, Android Back UX, Emergency Flush & Tau
         bundle: { icon: string[]; android?: { minSdkVersion: number } };
       };
 
-      expect(tauriConf.productName).toBe('Scrivon');
-      expect(tauriConf.identifier).toBe('com.scrivener.ulysses.editor');
+      expect(tauriConf.productName).toBe('BinderXL');
+      expect(tauriConf.identifier).toBe('com.xl1004.xlbinder');
       expect(tauriConf.app.security.csp).toContain('https://www.googleapis.com');
       expect(tauriConf.app.security.csp).toContain('https://accounts.google.com');
       expect(tauriConf.bundle.android?.minSdkVersion).toBeGreaterThanOrEqual(24);

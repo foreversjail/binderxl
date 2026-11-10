@@ -44,7 +44,7 @@ interface EmergencyFlushWalPayload {
   dirtyQueue: StoredSyncQueueRecord[];
 }
 
-interface ScrivonDB extends DBSchema {
+interface BinderXLDB extends DBSchema {
   projects: {
     key: string;
     value: CachedProjectSnapshot;
@@ -63,13 +63,13 @@ interface ScrivonDB extends DBSchema {
   };
 }
 
-const DB_NAME = 'scrivon-storage';
+const DB_NAME = 'binderxl-storage';
 const DB_VERSION = 3;
-export const EMERGENCY_FLUSH_STORAGE_KEY = 'scrivon-emergency-flush-v1';
-export const EDITOR_SETTINGS_STORAGE_KEY = 'scrivon-editor-settings-v1';
+export const EMERGENCY_FLUSH_STORAGE_KEY = 'binderxl-emergency-flush-v1';
+export const EDITOR_SETTINGS_STORAGE_KEY = 'binderxl-editor-settings-v1';
 
-let dbPromise: Promise<IDBPDatabase<ScrivonDB>> | null = null;
-let cachedDbInstance: IDBPDatabase<ScrivonDB> | null = null;
+let dbPromise: Promise<IDBPDatabase<BinderXLDB>> | null = null;
+let cachedDbInstance: IDBPDatabase<BinderXLDB> | null = null;
 
 // In-memory fallback for environments without IndexedDB (e.g. headless unit tests)
 const memoryProjects = new Map<string, CachedProjectSnapshot>();
@@ -80,9 +80,9 @@ function isIndexedDbSupported(): boolean {
   return typeof indexedDB !== 'undefined';
 }
 
-function getDb(): Promise<IDBPDatabase<ScrivonDB>> {
+function getDb(): Promise<IDBPDatabase<BinderXLDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<ScrivonDB>(DB_NAME, DB_VERSION, {
+    dbPromise = openDB<BinderXLDB>(DB_NAME, DB_VERSION, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('projects')) {
           db.createObjectStore('projects', { keyPath: 'id' });

@@ -252,7 +252,7 @@ export const useThemeStudioStore = create<ThemeStudioState>()(
       },
     }),
     {
-      name: 'scrivon-theme-studio-v1',
+      name: 'binderxl-theme-studio-v1',
       version: 2,
       migrate: (persistedState: unknown, version: number) => {
         const state = (persistedState ?? {}) as Partial<ThemeStudioState>;

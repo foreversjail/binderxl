@@ -18,7 +18,7 @@ interface VirtualDriveNode {
   sharedWithMe?: boolean;
 }
 
-const DEMO_FS_STORAGE_KEY = 'scrivon-demo-gdrive-fs-v1';
+const DEMO_FS_STORAGE_KEY = 'binderxl-demo-gdrive-fs-v1';
 
 const SECOND_PROJECT_SCRIVX = `<?xml version="1.0" encoding="UTF-8"?>
 <ScrivenerProject Template="No" Version="2.0" Creator="SCRWIN-3.1.5.1" Device="DESKTOP-WIN11">
@@ -285,8 +285,7 @@ function getDemoNodes(): Map<string, VirtualDriveNode> {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const saved = window.localStorage.getItem(DEMO_FS_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as VirtualDriveNode[];
+      if (saved) {\n        const parsed = JSON.parse(saved) as VirtualDriveNode[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           demoNodes = new Map(parsed.map((n) => [n.id, n]));
           return demoNodes;

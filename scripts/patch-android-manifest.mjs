@@ -104,13 +104,13 @@ export function patchAndroidManifestContent(xml) {
  *   when the Android virtual keyboard (`ime`) opens.
  * - Exposes `__SCRIV_ANDROID_UI__.setSystemBarStyle(colorHex, isDarkTheme)` so status/navigation bar
  *   surfaces and icon contrast (`isAppearanceLightStatusBars` / `isAppearanceLightNavigationBars`)
- *   stay synchronized with Scrivon's active theme & mobile pane.
+ *   stay synchronized with BinderXL's active theme & mobile pane.
  */
 export function patchMainActivityContent(kotlinSource) {
   const pkgMatch = kotlinSource.match(/^\s*package\s+[^\r\n]+/m);
   const packageDecl = pkgMatch
     ? pkgMatch[0].trim()
-    : 'package com.scrivener.ulysses.editor';
+    : 'package com.xl1004.xlbinder';
 
   return `${packageDecl}
 
@@ -195,7 +195,7 @@ class MainActivity : TauriActivity() {
  * Ensures R8 release minification preserves `@JavascriptInterface` bridge methods.
  */
 export function patchProguardRulesContent(rulesSource) {
-  const marker = '# SCRIVON_JS_BRIDGE_KEEP';
+  const marker = '# BINDERXL_JS_BRIDGE_KEEP';
   if (rulesSource.includes(marker)) {
     return rulesSource;
   }
