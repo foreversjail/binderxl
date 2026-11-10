@@ -25,7 +25,7 @@ import { StorageProjectSummary, StorageProvider } from './types';
 
 const MAX_LOCAL_SCRIVX_BACKUPS = 5;
 const LOCAL_DOC_READ_CONCURRENCY = 8;
-export const ANDROID_SAF_ROOTS_STORAGE_KEY = 'scrivon-android-saf-roots-v1';
+export const ANDROID_SAF_ROOTS_STORAGE_KEY = 'binderxl-android-saf-roots-v1';
 export const ANDROID_SAF_SCHEME = 'saf:///';
 
 /**
@@ -241,7 +241,7 @@ export function deletePersistedSafRoot(virtualRoot: string): void {
 
 /**
  * Purges any previously saved non-local (e.g. Google Drive / cloud SAF provider) entries
- * from `scrivon-android-saf-roots-v1` and `recentLocalProjects`, returning purged `saf:///...` keys.
+ * from `binderxl-android-saf-roots-v1` and `recentLocalProjects`, returning purged `saf:///...` keys.
  */
 export function purgeDisallowedPersistedSafRoots(): string[] {
   const current = loadPersistedSafRoots();

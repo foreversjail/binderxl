@@ -4,16 +4,16 @@ const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const GOOGLE_DRIVE_ABOUT_ENDPOINT =
   'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)';
 
-const AUTH_STORAGE_KEY = 'scrivon-google-auth-v1';
-const PKCE_VERIFIER_KEY = 'scrivon-google-pkce-verifier';
-const PKCE_STATE_KEY = 'scrivon-google-pkce-state';
-const PKCE_REDIRECT_URI_KEY = 'scrivon-google-pkce-redirect-uri';
-export const GOOGLE_CLIENT_ID_STORAGE_KEY = 'scrivon-google-client-id-v1';
+const AUTH_STORAGE_KEY = 'binderxl-google-auth-v1';
+const PKCE_VERIFIER_KEY = 'binderxl-google-pkce-verifier';
+const PKCE_STATE_KEY = 'binderxl-google-pkce-state';
+const PKCE_REDIRECT_URI_KEY = 'binderxl-google-pkce-redirect-uri';
+export const GOOGLE_CLIENT_ID_STORAGE_KEY = 'binderxl-google-client-id-v1';
 export const GOOGLE_CLIENT_SECRET_STORAGE_KEY =
-  'scrivon-google-client-secret-v1';
+  'binderxl-google-client-secret-v1';
 
 export const DEFAULT_BUILTIN_GOOGLE_CLIENT_ID =
-  'scrivon-production-pkce-client.apps.googleusercontent.com';
+  'binderxl-production-pkce-client.apps.googleusercontent.com';
 export const DEFAULT_GOOGLE_DEEPLINK_REDIRECT_URI =
   'scrivulysses://oauth/callback';
 

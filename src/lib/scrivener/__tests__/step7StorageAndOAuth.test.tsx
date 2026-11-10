@@ -823,7 +823,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
           if (url.includes('/drive/v3/about')) {
             return new Response(
               JSON.stringify({
-                user: { emailAddress: 'author.pkce@scrivon.io' },
+                user: { emailAddress: 'author.pkce@binderxl.io' },
               }),
               { status: 200 }
             );
@@ -847,7 +847,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       expect(useScrivStore.getState().driveStatus.connected).toBe(true);
       expect(useScrivStore.getState().driveStatus.mode).toBe('oauth');
       expect(useScrivStore.getState().driveStatus.email).toBe(
-        'author.pkce@scrivon.io'
+        'author.pkce@binderxl.io'
       );
 
       // Verify Silent Refresh automatically exchanges refresh_token when access_token nears expiry
@@ -1214,7 +1214,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       expect(patchedTwice).toBe(patchedOnce);
 
       // MainActivity.kt edge-to-edge WindowInsets (status bar + Galaxy 3-button nav bar + IME)
-      const sampleTauriMainActivity = `package com.scrivener.ulysses.editor
+      const sampleTauriMainActivity = `package com.xl1004.xlbinder
 
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
@@ -1227,7 +1227,7 @@ class MainActivity : TauriActivity() {
 }
 `;
       const activityOnce = patchMainActivityContent(sampleTauriMainActivity);
-      expect(activityOnce).toContain('package com.scrivener.ulysses.editor');
+      expect(activityOnce).toContain('package com.xl1004.xlbinder');
       expect(activityOnce).toContain(
         'WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()'
       );
