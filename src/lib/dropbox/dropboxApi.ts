@@ -11,6 +11,7 @@ import {
   RawScrivenerDocFiles,
 } from '../../data/mockScrivenerProject';
 import {
+  decodeRtf,
   decodeRtfToPlainText,
   encodePlainTextToRtf,
   parseScrivx,
@@ -755,19 +756,22 @@ export async function openScrivProjectFromDropbox(
         const notesRtf = notesRes?.content ?? '';
 
         const decodedContent = contentRtf
-          ? decodeRtfToPlainText(contentRtf)
-          : '';
+          ? decodeRtf(contentRtf)
+          : { text: '', formats: [] };
         const decodedNotes = notesRtf ? decodeRtfToPlainText(notesRtf) : '';
 
         documents[uuid] = {
           uuid,
-          content: decodedContent,
+          content: decodedContent.text,
+          contentFormats: decodedContent.formats,
           synopsis: synopsisTxt,
           notes: decodedNotes,
         };
 
         rawFiles[uuid] = {
-          contentRtf: contentRtf || encodePlainTextToRtf(decodedContent),
+          contentRtf:
+            contentRtf ||
+            encodePlainTextToRtf(decodedContent.text, decodedContent.formats),
           synopsisTxt,
           notesRtf: notesRtf || (decodedNotes ? encodePlainTextToRtf(decodedNotes) : ''),
         };

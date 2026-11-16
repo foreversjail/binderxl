@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  decodeRtf,
   decodeRtfToPlainText,
   encodePlainTextToRtf,
 } from '../rtfCodec';
@@ -120,5 +121,101 @@ describe('Windows Korean RTF <-> Plain Text Codec', () => {
         '삽화 {$SCRImageLink[w:480;h:853]=$PROJECT://83DB6764-325B-4D93-8B60-EC6F14B0D656.png} 뒤 텍스트'
       )
     ).toBe('삽화  뒤 텍스트');
+  });
+
+  it('decodes inline \\b ~ \\b0, \\i ~ \\i0, and \\ul ~ \\ulnone (plus \\ul0, \\plain, and brace-scoped groups)', () => {
+    const rtf =
+      '{\\rtf1\\ansi\\ansicpg949\\uc1\\deff0' +
+      '{\\fonttbl{\\f0\\fnil\\fcharset129 Malgun Gothic;}}' +
+      '\\pard\\f0\\fs24 일반 \\b 굵게\\b0  \\i 이탤릭\\i0  \\ul 밑줄\\ulnone !\\par ' +
+      '{\\b 그룹굵게 {\\i 중첩기울임} 다시굵게} \\ul\\ulc1 색상밑줄\\ul0  \\b\\i\\ul 모두적용\\plain 초기화}';
+
+    const decoded = decodeRtf(rtf);
+    expect(decoded.text).toBe(
+      '일반 굵게 이탤릭 밑줄!\n그룹굵게 중첩기울임 다시굵게 색상밑줄 모두적용초기화'
+    );
+
+    const sliceByFmt = (pred: (s: (typeof decoded.formats)[number]) => boolean) =>
+      decoded.formats.filter(pred).map((s) => decoded.text.slice(s.from, s.to));
+
+    expect(sliceByFmt((s) => Boolean(s.bold && !s.italic && !s.underline))).toEqual([
+      '굵게',
+      '그룹굵게 ',
+      ' 다시굵게',
+    ]);
+    expect(sliceByFmt((s) => Boolean(s.bold && s.italic && !s.underline))).toEqual([
+      '중첩기울임',
+    ]);
+    expect(sliceByFmt((s) => Boolean(!s.bold && s.italic && !s.underline))).toEqual([
+      '이탤릭',
+    ]);
+    expect(sliceByFmt((s) => Boolean(!s.bold && !s.italic && s.underline))).toEqual([
+      '밑줄',
+      '색상밑줄',
+    ]);
+    expect(sliceByFmt((s) => Boolean(s.bold && s.italic && s.underline))).toEqual([
+      '모두적용',
+    ]);
+  });
+
+  it('preserves exact inline format offsets across CP949 hex bytes and Scrivener <$Scr_...> tag stripping', () => {
+    // '한글' in CP949: c7 d1 b1 db, '강조' in CP949: b0 a1(가 -> let's use b0-ad c1-b6: 강조 = b0 ad c1 b6)
+    const rtf =
+      '{\\rtf1\\ansi\\ansicpg949\\uc1{\\fonttbl{\\f0\\fnil\\fcharset129 Malgun Gothic;}}' +
+      '\\pard\\f0\\fs24 <$Scr_Ps::0>앞문장 \\b \\\'c7\\\'d1\\\'b1\\\'db\\b0  <$Scr_Cs::1>\\ul 밑줄단어\\ulnone <!$Scr_Cs::1> 끝<!$Scr_Ps::0>}';
+
+    const decoded = decodeRtf(rtf);
+    expect(decoded.text).toBe('앞문장 한글 밑줄단어 끝');
+    expect(decoded.formats).toEqual([
+      { from: 4, to: 6, bold: true },
+      { from: 7, to: 11, underline: true },
+    ]);
+    expect(decoded.text.slice(4, 6)).toBe('한글');
+    expect(decoded.text.slice(7, 11)).toBe('밑줄단어');
+  });
+
+  it('encodes InlineFormatSpan[] to Scrivener RTF (\\b~\\b0, \\i~\\i0, \\ul~\\ulnone) with 100% lossless round-trip', () => {
+    const text = '첫째 줄 굵은글씨와 기울임 그리고 밑줄교차 테스트\n둘째 줄 🌟 이모지 뒤 굵은밑줄 문장';
+    const boldStart = text.indexOf('굵은글씨');
+    const boldEnd = boldStart + '굵은글씨'.length;
+    const italicStart = text.indexOf('기울임');
+    const italicEnd = italicStart + '기울임'.length;
+    const crossStart = text.indexOf('밑줄교차');
+    const crossEnd = crossStart + '밑줄교차'.length;
+    const emojiBoldUlStart = text.indexOf('굵은밑줄');
+    const emojiBoldUlEnd = emojiBoldUlStart + '굵은밑줄'.length;
+
+    const formats = [
+      { from: boldStart, to: boldEnd, bold: true },
+      { from: italicStart, to: italicEnd, italic: true },
+      { from: crossStart, to: crossStart + 2, bold: true, underline: true },
+      { from: crossStart + 1, to: crossEnd, italic: true, underline: true },
+      { from: emojiBoldUlStart, to: emojiBoldUlEnd, bold: true, underline: true },
+    ];
+
+    const encodedRtf = encodePlainTextToRtf(text, formats);
+    expect(encodedRtf).toContain('\\b ');
+    expect(encodedRtf).toContain('\\b0 ');
+    expect(encodedRtf).toContain('\\i ');
+    expect(encodedRtf).toContain('\\i0 ');
+    expect(encodedRtf).toContain('\\ul ');
+    expect(encodedRtf).toContain('\\ulnone ');
+
+    const roundTripped = decodeRtf(encodedRtf);
+    expect(roundTripped.text).toBe(text);
+    expect(roundTripped.formats).toEqual([
+      { from: boldStart, to: boldEnd, bold: true },
+      { from: italicStart, to: italicEnd, italic: true },
+      { from: crossStart, to: crossStart + 1, bold: true, underline: true },
+      {
+        from: crossStart + 1,
+        to: crossStart + 2,
+        bold: true,
+        italic: true,
+        underline: true,
+      },
+      { from: crossStart + 2, to: crossEnd, italic: true, underline: true },
+      { from: emojiBoldUlStart, to: emojiBoldUlEnd, bold: true, underline: true },
+    ]);
   });
 });

@@ -1,7 +1,17 @@
 export {
+  areInlineFormatSpansEqual,
+  decodeRtf,
   decodeRtfToPlainText,
   encodePlainTextToRtf,
+  isFormatActiveInRange,
+  normalizeInlineFormatSpans,
   stripScrivenerInlineTags,
+  toggleFormatInRange,
+} from './rtfCodec';
+export type {
+  DecodedRtfDocument,
+  InlineFormatMark,
+  InlineFormatSpan,
 } from './rtfCodec';
 
 export {

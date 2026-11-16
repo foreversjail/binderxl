@@ -36,6 +36,7 @@ import {
   BinderItem,
   CounterMode,
   DocumentData,
+  InlineFormatSpan,
   SplitPaneSlot,
 } from '../types/scrivener';
 import {
@@ -122,7 +123,11 @@ interface SingleEditorCanvasProps {
   onDismissQuickMenu: () => void;
   setDistractionFree: (active: boolean) => void;
   renameBinderItem: (uuid: string, title: string, allowRaw?: boolean) => void;
-  updateSheetContent: (uuid: string, content: string) => void;
+  updateSheetContent: (
+    uuid: string,
+    content: string,
+    contentFormats?: InlineFormatSpan[]
+  ) => void;
   updateSheetSynopsis: (uuid: string, synopsis: string) => void;
   updateSheetNotes: (uuid: string, notes: string) => void;
   addTextSheet: (parentFolderUuid: string, title?: string) => string | null;
@@ -598,6 +603,7 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
               key={`${slot}:${sheet.uuid}`}
               ref={bindEditorRef}
               value={doc.content}
+              formats={doc.contentFormats}
               placeholder={t.editor.prosePlaceholder}
               smartPunctuation={smartPunctuation}
               paragraphFocus={paragraphFocus}
@@ -612,7 +618,9 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
                 }
               }}
               onFocusChange={(focused) => setIsProseFocused(focused)}
-              onChange={(nextText) => updateSheetContent(sheet.uuid, nextText)}
+              onChange={(nextText, nextFormats) =>
+                updateSheetContent(sheet.uuid, nextText, nextFormats)
+              }
               layoutMeasureKey={layoutMeasureKey}
             />
           </div>

@@ -11,6 +11,7 @@ import {
   RawScrivenerDocFiles,
 } from '../../data/mockScrivenerProject';
 import {
+  decodeRtf,
   decodeRtfToPlainText,
   encodePlainTextToRtf,
   parseScrivx,
@@ -648,9 +649,14 @@ export async function openScrivProjectFromDrive(
         notesRtf,
       };
 
+      const decodedContent = contentRtf
+        ? decodeRtf(contentRtf)
+        : { text: '', formats: [] };
+
       documents[uuid] = {
         uuid,
-        content: contentRtf ? decodeRtfToPlainText(contentRtf) : '',
+        content: decodedContent.text,
+        contentFormats: decodedContent.formats,
         synopsis: synopsisTxt,
         notes: notesRtf ? decodeRtfToPlainText(notesRtf) : '',
       };

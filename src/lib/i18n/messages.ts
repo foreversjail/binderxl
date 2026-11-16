@@ -150,6 +150,15 @@ export interface AppMessages {
     openScrivProjectButton: string;
     createNewTextSheetButton: string;
     counterBadgeTitle: string;
+    bubbleMenu: {
+      toolbarAria: string;
+      boldAria: string;
+      boldTitle: string;
+      italicAria: string;
+      italicTitle: string;
+      underlineAria: string;
+      underlineTitle: string;
+    };
     findBar: {
       findPlaceholder: string;
       replacePlaceholder: string;
@@ -606,6 +615,15 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       createNewTextSheetButton: '새 텍스트 시트 만들기',
       counterBadgeTitle:
         '클릭하여 글자수(공백 포함) / 글자수(공백 미포함) / 단어수 전환',
+      bubbleMenu: {
+        toolbarAria: '텍스트 서식 플로팅 메뉴',
+        boldAria: '굵게',
+        boldTitle: '굵게 (Ctrl+B)',
+        italicAria: '이탤릭',
+        italicTitle: '이탤릭 (Ctrl+I)',
+        underlineAria: '밑줄',
+        underlineTitle: '밑줄 (Ctrl+U)',
+      },
       findBar: {
         findPlaceholder: '본문에서 찾기...',
         replacePlaceholder: '바꿀 내용 입력...',
@@ -1154,6 +1172,15 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       createNewTextSheetButton: 'Create New Text Sheet',
       counterBadgeTitle:
         'Click to cycle Characters (with spaces) / Characters (no spaces) / Word Count',
+      bubbleMenu: {
+        toolbarAria: 'Inline text formatting menu',
+        boldAria: 'Bold',
+        boldTitle: 'Bold (Ctrl+B)',
+        italicAria: 'Italic',
+        italicTitle: 'Italic (Ctrl+I)',
+        underlineAria: 'Underline',
+        underlineTitle: 'Underline (Ctrl+U)',
+      },
       findBar: {
         findPlaceholder: 'Find in sheet...',
         replacePlaceholder: 'Replace with...',

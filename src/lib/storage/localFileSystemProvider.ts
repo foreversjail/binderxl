@@ -16,7 +16,7 @@ import {
 } from '../../types/scrivener';
 import { formatBackupTimestamp } from '../drive/googleDriveApi';
 import { MESSAGES } from '../i18n/messages';
-import { decodeRtfToPlainText, parseScrivx } from '../scrivener';
+import { decodeRtf, decodeRtfToPlainText, parseScrivx } from '../scrivener';
 import {
   loadRecentLocalProjects,
   removeRecentLocalProject,
@@ -1454,9 +1454,13 @@ export async function openLocalScrivProjectBundle(
         batch.map(async (uuid) => {
           const raw = await provider.readDoc(validated.projectRoot, uuid);
           rawFiles[uuid] = raw;
+          const decodedContent = raw.contentRtf
+            ? decodeRtf(raw.contentRtf)
+            : { text: '', formats: [] };
           documents[uuid] = {
             uuid,
-            content: raw.contentRtf ? decodeRtfToPlainText(raw.contentRtf) : '',
+            content: decodedContent.text,
+            contentFormats: decodedContent.formats,
             synopsis: raw.synopsisTxt ?? '',
             notes: raw.notesRtf ? decodeRtfToPlainText(raw.notesRtf) : '',
           };

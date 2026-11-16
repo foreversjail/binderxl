@@ -13,6 +13,7 @@ import {
   DriveScrivFolderSummary,
   EditorSettings,
   GoogleDriveAccountStatus,
+  InlineFormatSpan,
   LanguagePreference,
   MobilePane,
   normalizeAutoSaveIntervalSec,
@@ -49,6 +50,7 @@ import {
 } from '../lib/db';
 import {
   addBinderItemInScrivx,
+  decodeRtf,
   decodeRtfToPlainText,
   deleteBinderItemInScrivx,
   emptyTrashInScrivx,
@@ -56,6 +58,7 @@ import {
   formatScrivenerTimestamp,
   moveBinderItemInScrivx,
   moveBinderItemToFolderInScrivx,
+  normalizeInlineFormatSpans,
   parseScrivx,
   renameBinderItemInScrivx,
   reorderBinderItemInScrivx,
@@ -586,7 +589,11 @@ interface ScrivStoreState {
   emptyTrash: () => void;
 
   // Document & Editor actions (backed by Windows Korean RTF codec)
-  updateSheetContent: (uuid: string, content: string) => void;
+  updateSheetContent: (
+    uuid: string,
+    content: string,
+    contentFormats?: InlineFormatSpan[]
+  ) => void;
   updateSheetSynopsis: (uuid: string, synopsis: string) => void;
   updateSheetNotes: (uuid: string, notes: string) => void;
 
@@ -2659,8 +2666,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         const nextDoc = { ...existingDoc };
         const nextRaw = { ...existingRaw };
         if (conflict.kind === 'content') {
+          const decodedRemote = decodeRtf(remoteText);
           nextRaw.contentRtf = remoteText;
-          nextDoc.content = decodeRtfToPlainText(remoteText);
+          nextDoc.content = decodedRemote.text;
+          nextDoc.contentFormats = decodedRemote.formats;
         } else if (conflict.kind === 'synopsis') {
           nextRaw.synopsisTxt = remoteText;
           nextDoc.synopsis = remoteText;
@@ -2742,7 +2751,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         notes: '',
       };
       const mobileRaw = state.rawFiles[uuid] ?? {
-        contentRtf: encodePlainTextToRtf(mobileDoc.content),
+        contentRtf: encodePlainTextToRtf(
+          mobileDoc.content,
+          mobileDoc.contentFormats
+        ),
         synopsisTxt: mobileDoc.synopsis,
         notesRtf: mobileDoc.notes ? encodePlainTextToRtf(mobileDoc.notes) : '',
       };
@@ -2766,8 +2778,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       const restoredOrigDoc = { ...mobileDoc };
       const restoredOrigRaw = { ...mobileRaw };
       if (conflict.kind === 'content') {
+        const decodedRemote = decodeRtf(remoteFileText);
         restoredOrigRaw.contentRtf = remoteFileText;
-        restoredOrigDoc.content = decodeRtfToPlainText(remoteFileText);
+        restoredOrigDoc.content = decodedRemote.text;
+        restoredOrigDoc.contentFormats = decodedRemote.formats;
       } else if (conflict.kind === 'synopsis') {
         restoredOrigRaw.synopsisTxt = remoteFileText;
         restoredOrigDoc.synopsis = remoteFileText;
@@ -2861,6 +2875,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           [forkedUuid]: {
             uuid: forkedUuid,
             content: mobileDoc.content,
+            contentFormats: mobileDoc.contentFormats,
             synopsis: mobileDoc.synopsis,
             notes: mobileDoc.notes,
           },
@@ -2925,7 +2940,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         uuid: createdItem.uuid,
       };
       extraRaw[createdItem.uuid] = state.rawFiles[activeUuid] ?? {
-        contentRtf: encodePlainTextToRtf(localDoc.content),
+        contentRtf: encodePlainTextToRtf(
+          localDoc.content,
+          localDoc.contentFormats
+        ),
         synopsisTxt: localDoc.synopsis,
         notesRtf: localDoc.notes ? encodePlainTextToRtf(localDoc.notes) : '',
       };
@@ -3750,12 +3768,13 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     get().persistSnapshot();
   },
 
-  updateSheetContent: (uuid, content) => {
+  updateSheetContent: (uuid, content, contentFormats) => {
     set((state) => {
       const upperUuid = uuid.toUpperCase();
       const existingDoc = state.documents[uuid] ?? {
         uuid,
         content: '',
+        contentFormats: [],
         synopsis: '',
         notes: '',
       };
@@ -3767,7 +3786,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           : '',
       };
 
-      const encodedRtf = encodePlainTextToRtf(content);
+      const nextFormats = contentFormats
+        ? normalizeInlineFormatSpans(contentFormats, content.length)
+        : [];
+      const encodedRtf = encodePlainTextToRtf(content, nextFormats);
       const nextXml = touchBinderItemModifiedInScrivx(state.rawScrivxXml, uuid);
 
       let nextSyncItems = markSyncItemDirty(state.syncItems, {
@@ -3797,6 +3819,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
           [uuid]: {
             ...existingDoc,
             content,
+            contentFormats: nextFormats,
           },
         },
         binder: touchItemModified(state.binder, uuid),
@@ -3817,7 +3840,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         notes: '',
       };
       const existingRaw = state.rawFiles[uuid] ?? {
-        contentRtf: encodePlainTextToRtf(existingDoc.content),
+        contentRtf: encodePlainTextToRtf(
+          existingDoc.content,
+          existingDoc.contentFormats
+        ),
         synopsisTxt: '',
         notesRtf: existingDoc.notes
           ? encodePlainTextToRtf(existingDoc.notes)
@@ -3873,7 +3899,10 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
         notes: '',
       };
       const existingRaw = state.rawFiles[uuid] ?? {
-        contentRtf: encodePlainTextToRtf(existingDoc.content),
+        contentRtf: encodePlainTextToRtf(
+          existingDoc.content,
+          existingDoc.contentFormats
+        ),
         synopsisTxt: existingDoc.synopsis,
         notesRtf: '',
       };

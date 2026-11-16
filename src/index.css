@@ -87,6 +87,7 @@ select optgroup {
   line-height: var(--editor-line-height) !important;
   color: var(--editor-text) !important;
   caret-color: var(--editor-accent) !important;
+  font-synthesis: weight style;
   word-break: keep-all;
   overflow-wrap: break-word;
 }
@@ -131,6 +132,21 @@ select optgroup {
   background-color: color-mix(in srgb, var(--accent) 46%, transparent);
   box-shadow: 0 0 0 1.5px var(--accent);
   border-radius: 3px;
+}
+
+/* Inline Character Formatting (RTF \b, \i, \ul <-> CodeMirror 6 Decorations) */
+.scriv-prose-editor .cm-inline-bold {
+  font-weight: 700;
+}
+
+.scriv-prose-editor .cm-inline-italic {
+  font-style: italic;
+}
+
+.scriv-prose-editor .cm-inline-underline {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
 }
 
 /* Minimal unobtrusive scrollbars matching Ulysses aesthetic */

@@ -1,15 +1,32 @@
 /**
- * Bidirectional Windows Korean RTF <-> Plain Text Codec for Scrivener 3 (.scriv)
+ * Bidirectional Windows Korean RTF <-> Formatted Prose Codec for Scrivener 3 (.scriv)
  *
  * Handles:
  * - Brace-depth removal of RTF header/destination metadata ({\fonttbl...}, {\colortbl...},
  *   {\stylesheet...}, {\info...}, {\*\...}, etc.)
  * - Paragraph/line breaks (\par, \line -> \n) and tabs (\tab -> \t)
+ * - Inline character formatting preservation:
+ *   - Bold: \b ~ \b0 (and {\b ...}, \plain)
+ *   - Italic: \i ~ \i0 (and {\i ...}, \plain)
+ *   - Underline: \ul ~ \ulnone / \ul0 (and {\ul ...}, \plain)
  * - Signed 16-bit (\u-NNNN?) and unsigned (\uNNNN?) RTF Unicode escapes with \ucN fallback skipping
  * - Contiguous Windows Korean (CP949 / EUC-KR) hex byte sequences (\'xx\'yy) via TextDecoder('euc-kr')
  * - Escaped special characters (\\, \{, \}) and smart punctuation control words
  * - Scrivener 3 Windows compatible RTF wrapping with Malgun Gothic (\fcharset129, \ansicpg949)
  */
+
+import { InlineFormatMark, InlineFormatSpan } from '../../types/scrivener';
+
+export type { InlineFormatMark, InlineFormatSpan };
+
+export interface DecodedRtfDocument {
+  text: string;
+  formats: InlineFormatSpan[];
+}
+
+const MASK_BOLD = 1;
+const MASK_ITALIC = 2;
+const MASK_UNDERLINE = 4;
 
 const IGNORABLE_DESTINATIONS = new Set([
   'fonttbl',
@@ -46,6 +63,26 @@ const IGNORABLE_DESTINATIONS = new Set([
   'datastore',
 ]);
 
+const UNDERLINE_ON_COMMANDS = new Set([
+  'ul',
+  'uld',
+  'uldash',
+  'uldashd',
+  'uldashdd',
+  'uldb',
+  'ulhwave',
+  'ulldash',
+  'ulth',
+  'ulthd',
+  'ulthdash',
+  'ulthdashd',
+  'ulthdashdd',
+  'ulthldash',
+  'ululdbwave',
+  'ulw',
+  'ulwave',
+]);
+
 /**
  * Matches Scrivener 3 internal angle-bracket RTF inline markers such as
  * `<$Scr_Ps::0>`, `<!$Scr_Ps::0>`, `<$Scr_Cs::1>`, `<!$Scr_Cs::1>`,
@@ -53,6 +90,221 @@ const IGNORABLE_DESTINATIONS = new Set([
  */
 const SCRIVENER_INLINE_TAG_PATTERN = /<!?\$Scr[^>\r\n]*>/gi;
 const SCRIVENER_IMAGE_TAG_HINT = /\{!?\$SCRImage/i;
+
+function spanToMask(span: InlineFormatSpan): number {
+  return (
+    (span.bold ? MASK_BOLD : 0) |
+    (span.italic ? MASK_ITALIC : 0) |
+    (span.underline ? MASK_UNDERLINE : 0)
+  );
+}
+
+function maskToSpan(from: number, to: number, mask: number): InlineFormatSpan {
+  const span: InlineFormatSpan = { from, to };
+  if (mask & MASK_BOLD) span.bold = true;
+  if (mask & MASK_ITALIC) span.italic = true;
+  if (mask & MASK_UNDERLINE) span.underline = true;
+  return span;
+}
+
+/**
+ * Normalizes an array of `InlineFormatSpan` into canonical, sorted, disjoint,
+ * adjacent-merged runs clamped to `[0, textLength]`.
+ */
+export function normalizeInlineFormatSpans(
+  spans: readonly InlineFormatSpan[] | undefined | null,
+  textLength?: number
+): InlineFormatSpan[] {
+  if (!spans || spans.length === 0) return [];
+  if (textLength !== undefined && textLength <= 0) return [];
+
+  const maxLen =
+    textLength !== undefined && Number.isFinite(textLength)
+      ? Math.max(0, Math.floor(textLength))
+      : Number.POSITIVE_INFINITY;
+
+  const valid: Array<{ from: number; to: number; mask: number }> = [];
+  const boundarySet = new Set<number>();
+
+  for (const raw of spans) {
+    const mask = spanToMask(raw);
+    if (mask === 0) continue;
+    const from = Math.max(0, Math.min(Math.floor(raw.from), maxLen));
+    const to = Math.max(0, Math.min(Math.floor(raw.to), maxLen));
+    if (to <= from) continue;
+    valid.push({ from, to, mask });
+    boundarySet.add(from);
+    boundarySet.add(to);
+  }
+
+  if (valid.length === 0) return [];
+
+  const points = Array.from(boundarySet).sort((a, b) => a - b);
+  const merged: Array<{ from: number; to: number; mask: number }> = [];
+
+  for (let idx = 0; idx < points.length - 1; idx += 1) {
+    const segFrom = points[idx];
+    const segTo = points[idx + 1];
+    if (segTo <= segFrom) continue;
+
+    let combinedMask = 0;
+    for (let j = 0; j < valid.length; j += 1) {
+      const item = valid[j];
+      if (item.from <= segFrom && item.to >= segTo) {
+        combinedMask |= item.mask;
+      }
+    }
+
+    if (combinedMask === 0) continue;
+
+    const prev = merged[merged.length - 1];
+    if (prev && prev.to === segFrom && prev.mask === combinedMask) {
+      prev.to = segTo;
+    } else {
+      merged.push({ from: segFrom, to: segTo, mask: combinedMask });
+    }
+  }
+
+  return merged.map((m) => maskToSpan(m.from, m.to, m.mask));
+}
+
+export function areInlineFormatSpansEqual(
+  a?: readonly InlineFormatSpan[] | null,
+  b?: readonly InlineFormatSpan[] | null
+): boolean {
+  const lenA = a?.length ?? 0;
+  const lenB = b?.length ?? 0;
+  if (lenA === 0 && lenB === 0) return true;
+  if (!a || !b || lenA !== lenB) return false;
+
+  for (let i = 0; i < lenA; i += 1) {
+    const sa = a[i];
+    const sb = b[i];
+    if (
+      sa.from !== sb.from ||
+      sa.to !== sb.to ||
+      Boolean(sa.bold) !== Boolean(sb.bold) ||
+      Boolean(sa.italic) !== Boolean(sb.italic) ||
+      Boolean(sa.underline) !== Boolean(sb.underline)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Returns true if `mark` is active across all non-newline characters in `[from, to)`
+ * (or all characters if the selection consists solely of line breaks).
+ */
+export function isFormatActiveInRange(
+  text: string,
+  spans: readonly InlineFormatSpan[] | undefined | null,
+  from: number,
+  to: number,
+  mark: InlineFormatMark
+): boolean {
+  const safeFrom = Math.max(0, Math.min(from, text.length));
+  const safeTo = Math.max(safeFrom, Math.min(to, text.length));
+  if (safeTo <= safeFrom) return false;
+
+  const normalized = normalizeInlineFormatSpans(spans, text.length);
+  if (normalized.length === 0) return false;
+
+  const bit =
+    mark === 'bold'
+      ? MASK_BOLD
+      : mark === 'italic'
+        ? MASK_ITALIC
+        : MASK_UNDERLINE;
+
+  let hasNonNewline = false;
+  for (let i = safeFrom; i < safeTo; i += 1) {
+    const ch = text[i];
+    if (ch !== '\n' && ch !== '\r') {
+      hasNonNewline = true;
+      break;
+    }
+  }
+
+  let spanIdx = 0;
+  for (let pos = safeFrom; pos < safeTo; pos += 1) {
+    if (hasNonNewline && (text[pos] === '\n' || text[pos] === '\r')) {
+      continue;
+    }
+    while (spanIdx < normalized.length && normalized[spanIdx].to <= pos) {
+      spanIdx += 1;
+    }
+    const active = normalized[spanIdx];
+    if (!active || active.from > pos || (spanToMask(active) & bit) === 0) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Toggles `mark` (`bold` | `italic` | `underline`) over `[from, to)` and returns
+ * canonical normalized `InlineFormatSpan[]`.
+ */
+export function toggleFormatInRange(
+  text: string,
+  spans: readonly InlineFormatSpan[] | undefined | null,
+  from: number,
+  to: number,
+  mark: InlineFormatMark
+): InlineFormatSpan[] {
+  const safeFrom = Math.max(0, Math.min(from, text.length));
+  const safeTo = Math.max(safeFrom, Math.min(to, text.length));
+  const current = normalizeInlineFormatSpans(spans, text.length);
+  if (safeTo <= safeFrom) return current;
+
+  const shouldEnable = !isFormatActiveInRange(
+    text,
+    current,
+    safeFrom,
+    safeTo,
+    mark
+  );
+
+  if (shouldEnable) {
+    return normalizeInlineFormatSpans(
+      [...current, { from: safeFrom, to: safeTo, [mark]: true }],
+      text.length
+    );
+  }
+
+  const next: InlineFormatSpan[] = [];
+  for (const s of current) {
+    if (s.to <= safeFrom || s.from >= safeTo) {
+      next.push(s);
+      continue;
+    }
+    if (s.from < safeFrom) {
+      next.push({ ...s, to: safeFrom });
+    }
+    const midFrom = Math.max(s.from, safeFrom);
+    const midTo = Math.min(s.to, safeTo);
+    if (midTo > midFrom) {
+      const stripped: InlineFormatSpan = {
+        from: midFrom,
+        to: midTo,
+        ...(s.bold && mark !== 'bold' ? { bold: true } : {}),
+        ...(s.italic && mark !== 'italic' ? { italic: true } : {}),
+        ...(s.underline && mark !== 'underline' ? { underline: true } : {}),
+      };
+      if (stripped.bold || stripped.italic || stripped.underline) {
+        next.push(stripped);
+      }
+    }
+    if (s.to > safeTo) {
+      next.push({ ...s, from: safeTo });
+    }
+  }
+
+  return normalizeInlineFormatSpans(next, text.length);
+}
 
 /**
  * Strips Scrivener 3 brace-delimited RTF markers such as
@@ -92,6 +344,134 @@ function stripBraceScrivenerTags(text: string): string {
   return result;
 }
 
+function stripInlineAndBraceScrivenerTagsWithMask(
+  text: string,
+  mask: number[]
+): { text: string; mask: number[] } {
+  // 1. Strip angle-bracket Scrivener tags (`<$Scr...>`, `<!$Scr...>`)
+  let step1Text = '';
+  const step1Mask: number[] = [];
+  let cursor = 0;
+  const re = new RegExp(SCRIVENER_INLINE_TAG_PATTERN.source, 'gi');
+  let match: RegExpExecArray | null;
+
+  while ((match = re.exec(text)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (start > cursor) {
+      step1Text += text.slice(cursor, start);
+      for (let k = cursor; k < start; k += 1) {
+        step1Mask.push(mask[k]);
+      }
+    }
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    step1Text += text.slice(cursor);
+    for (let k = cursor; k < text.length; k += 1) {
+      step1Mask.push(mask[k]);
+    }
+  }
+
+  // 2. Strip brace-delimited Scrivener tags (`{$SCR...}`, `{!$SCR...}`)
+  let step2Text = '';
+  const step2Mask: number[] = [];
+  let i = 0;
+  const len = step1Text.length;
+
+  while (i < len) {
+    if (step1Text[i] === '{') {
+      const afterBrace = step1Text[i + 1] === '!' ? i + 2 : i + 1;
+      if (
+        step1Text[afterBrace] === '$' &&
+        step1Text.slice(afterBrace + 1, afterBrace + 4).toLowerCase() === 'scr'
+      ) {
+        let depth = 1;
+        let j = i + 1;
+        while (
+          j < len &&
+          step1Text[j] !== '\r' &&
+          step1Text[j] !== '\n' &&
+          depth > 0
+        ) {
+          if (step1Text[j] === '{') depth += 1;
+          else if (step1Text[j] === '}') depth -= 1;
+          j += 1;
+        }
+        if (depth === 0) {
+          i = j;
+          continue;
+        }
+      }
+    }
+    step2Text += step1Text[i];
+    step2Mask.push(step1Mask[i]);
+    i += 1;
+  }
+
+  return { text: step2Text, mask: step2Mask };
+}
+
+function stripScrivenerInlineTagsPreservingMask(
+  text: string,
+  mask: number[]
+): { text: string; mask: number[] } {
+  if (!text || !/\$scr/i.test(text)) {
+    return { text, mask };
+  }
+
+  if (SCRIVENER_IMAGE_TAG_HINT.test(text)) {
+    const cleanedLines: Array<{
+      text: string;
+      mask: number[];
+      trailingNewlineMask: number;
+    }> = [];
+
+    let lineStart = 0;
+    while (lineStart <= text.length) {
+      const nlIdx = text.indexOf('\n', lineStart);
+      const lineEnd = nlIdx === -1 ? text.length : nlIdx;
+      const lineStr = text.slice(lineStart, lineEnd);
+      const lineMask = mask.slice(lineStart, lineEnd);
+      const nlMask = nlIdx === -1 ? 0 : mask[nlIdx];
+
+      const hadImageTag = SCRIVENER_IMAGE_TAG_HINT.test(lineStr);
+      const stripped = stripInlineAndBraceScrivenerTagsWithMask(
+        lineStr,
+        lineMask
+      );
+
+      if (!(hadImageTag && stripped.text.trim() === '')) {
+        cleanedLines.push({
+          text: stripped.text,
+          mask: stripped.mask,
+          trailingNewlineMask: nlMask,
+        });
+      }
+
+      if (nlIdx === -1) break;
+      lineStart = nlIdx + 1;
+    }
+
+    let finalText = '';
+    const finalMask: number[] = [];
+    for (let idx = 0; idx < cleanedLines.length; idx += 1) {
+      if (idx > 0) {
+        finalText += '\n';
+        finalMask.push(cleanedLines[idx - 1].trailingNewlineMask);
+      }
+      finalText += cleanedLines[idx].text;
+      for (let k = 0; k < cleanedLines[idx].mask.length; k += 1) {
+        finalMask.push(cleanedLines[idx].mask[k]);
+      }
+    }
+
+    return { text: finalText, mask: finalMask };
+  }
+
+  return stripInlineAndBraceScrivenerTagsWithMask(text, mask);
+}
+
 export function stripScrivenerInlineTags(text: string): string {
   if (!text || !/\$scr/i.test(text)) return text;
 
@@ -128,6 +508,9 @@ interface RtfGroupState {
   ucCount: number;
   skip: boolean;
   isGroupStart: boolean;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
 }
 
 function isHexDigit(code: number): boolean {
@@ -146,18 +529,43 @@ function isAsciiDigit(code: number): boolean {
   return code >= 48 && code <= 57;
 }
 
+function buildSpansFromMask(mask: readonly number[]): InlineFormatSpan[] {
+  const spans: InlineFormatSpan[] = [];
+  const len = mask.length;
+  let i = 0;
+
+  while (i < len) {
+    const m = mask[i];
+    if (m === 0) {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < len && mask[i] === m) {
+      i += 1;
+    }
+    spans.push(maskToSpan(start, i, m));
+  }
+
+  return spans;
+}
+
 /**
- * Decodes Windows Scrivener 3 RTF content into clean plain text without Korean mojibake.
+ * Decodes Windows Scrivener 3 RTF content into clean plain text AND inline formatting spans
+ * (`bold`: `\b ~ \b0`, `italic`: `\i ~ \i0`, `underline`: `\ul ~ \ulnone`) without Korean mojibake.
  */
-export function decodeRtfToPlainText(rtf: string): string {
-  if (!rtf) return '';
+export function decodeRtf(rtf: string): DecodedRtfDocument {
+  if (!rtf) return { text: '', formats: [] };
 
   const trimmedStart = rtf.trimStart();
   if (!trimmedStart.startsWith('{\\rtf')) {
     // Graceful fallback if plain text was already stored
-    return stripScrivenerInlineTags(
-      rtf.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-    );
+    return {
+      text: stripScrivenerInlineTags(
+        rtf.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+      ),
+      formats: [],
+    };
   }
 
   let eucKrDecoder: TextDecoder;
@@ -167,19 +575,44 @@ export function decodeRtfToPlainText(rtf: string): string {
     eucKrDecoder = new TextDecoder('utf-8');
   }
 
-  const output: string[] = [];
+  const outputChunks: string[] = [];
+  const outputMasks: number[] = [];
+  let hasAnyFormat = false;
   const pendingBytes: number[] = [];
+
+  const stack: RtfGroupState[] = [
+    {
+      ucCount: 1,
+      skip: false,
+      isGroupStart: false,
+      bold: false,
+      italic: false,
+      underline: false,
+    },
+  ];
+
+  const emitChunk = (str: string) => {
+    if (!str) return;
+    const top = stack[stack.length - 1];
+    const m =
+      (top.bold ? MASK_BOLD : 0) |
+      (top.italic ? MASK_ITALIC : 0) |
+      (top.underline ? MASK_UNDERLINE : 0);
+    if (m !== 0) {
+      hasAnyFormat = true;
+    }
+    outputChunks.push(str);
+    for (let k = 0; k < str.length; k += 1) {
+      outputMasks.push(m);
+    }
+  };
 
   const flushBytes = () => {
     if (pendingBytes.length === 0) return;
     const bytes = new Uint8Array(pendingBytes);
     pendingBytes.length = 0;
-    output.push(eucKrDecoder.decode(bytes));
+    emitChunk(eucKrDecoder.decode(bytes));
   };
-
-  const stack: RtfGroupState[] = [
-    { ucCount: 1, skip: false, isGroupStart: false },
-  ];
 
   const len = rtf.length;
   let i = 0;
@@ -200,6 +633,9 @@ export function decodeRtfToPlainText(rtf: string): string {
         ucCount: current.ucCount,
         skip: current.skip,
         isGroupStart: true,
+        bold: current.bold,
+        italic: current.italic,
+        underline: current.underline,
       });
       i += 1;
       continue;
@@ -252,19 +688,19 @@ export function decodeRtfToPlainText(rtf: string): string {
         if (!current.skip) {
           if (next === '\\' || next === '{' || next === '}') {
             flushBytes();
-            output.push(next);
+            emitChunk(next);
           } else if (next === '\r' || next === '\n') {
             flushBytes();
-            output.push('\n');
+            emitChunk('\n');
             if (next === '\r' && rtf[i + 1] === '\n') {
               i += 1;
             }
           } else if (next === '~') {
             flushBytes();
-            output.push(' ');
+            emitChunk(' ');
           } else if (next === '_') {
             flushBytes();
-            output.push('-');
+            emitChunk('-');
           }
           // \- (optional hyphen) and other non-alpha symbols are ignored
         }
@@ -316,19 +752,36 @@ export function decodeRtfToPlainText(rtf: string): string {
         continue;
       }
 
-      if (word === 'par' || word === 'line') {
+      if (word === 'plain') {
         flushBytes();
-        output.push('\n');
+        current.bold = false;
+        current.italic = false;
+        current.underline = false;
+      } else if (word === 'b') {
+        flushBytes();
+        current.bold = !hasParam || paramValue !== 0;
+      } else if (word === 'i') {
+        flushBytes();
+        current.italic = !hasParam || paramValue !== 0;
+      } else if (word === 'ulnone') {
+        flushBytes();
+        current.underline = false;
+      } else if (UNDERLINE_ON_COMMANDS.has(word)) {
+        flushBytes();
+        current.underline = !hasParam || paramValue !== 0;
+      } else if (word === 'par' || word === 'line') {
+        flushBytes();
+        emitChunk('\n');
       } else if (word === 'tab') {
         flushBytes();
-        output.push('\t');
+        emitChunk('\t');
       } else if (word === 'uc' && hasParam && paramValue >= 0) {
         current.ucCount = paramValue;
       } else if (word === 'u' && hasParam) {
         flushBytes();
         const codePoint = paramValue < 0 ? paramValue + 65536 : paramValue;
         if (codePoint >= 0 && codePoint <= 0x10ffff) {
-          output.push(String.fromCodePoint(codePoint));
+          emitChunk(String.fromCodePoint(codePoint));
         }
 
         // Skip ucCount fallback replacement characters/bytes (? or \'xx)
@@ -370,7 +823,7 @@ export function decodeRtfToPlainText(rtf: string): string {
         }
       } else if (word in SPECIAL_TEXT_COMMANDS) {
         flushBytes();
-        output.push(SPECIAL_TEXT_COMMANDS[word]);
+        emitChunk(SPECIAL_TEXT_COMMANDS[word]);
       }
 
       continue;
@@ -380,51 +833,165 @@ export function decodeRtfToPlainText(rtf: string): string {
     current.isGroupStart = false;
     if (!current.skip) {
       flushBytes();
-      output.push(ch);
+      emitChunk(ch);
     }
     i += 1;
   }
 
   flushBytes();
-  return stripScrivenerInlineTags(output.join(''));
+  const rawJoined = outputChunks.join('');
+
+  if (!hasAnyFormat) {
+    return {
+      text: stripScrivenerInlineTags(rawJoined),
+      formats: [],
+    };
+  }
+
+  const cleaned = stripScrivenerInlineTagsPreservingMask(
+    rawJoined,
+    outputMasks
+  );
+  return {
+    text: cleaned.text,
+    formats: buildSpansFromMask(cleaned.mask),
+  };
 }
 
 /**
- * Encodes plain text into a valid Windows Scrivener 3 compatible RTF string.
+ * Decodes Windows Scrivener 3 RTF content into clean plain text without Korean mojibake.
+ */
+export function decodeRtfToPlainText(rtf: string): string {
+  return decodeRtf(rtf).text;
+}
+
+/**
+ * Encodes plain text (and optional bold / italic / underline inline spans)
+ * into a valid Windows Scrivener 3 compatible RTF string.
  *
  * Format:
  * {\rtf1\ansi\ansicpg949\uc1\deff0{\fonttbl{\f0\fnil\fcharset129 Malgun Gothic;}}\f0\fs24 ...}
  */
-export function encodePlainTextToRtf(plainText: string): string {
-  const normalized = plainText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const encodedParts: string[] = [];
+export function encodePlainTextToRtf(
+  plainText: string,
+  formats?: readonly InlineFormatSpan[] | null
+): string {
+  const normalizedSpans =
+    formats && formats.length > 0
+      ? normalizeInlineFormatSpans(formats, plainText.length)
+      : [];
 
-  for (const ch of normalized) {
-    if (ch === '\\') {
-      encodedParts.push('\\\\');
-    } else if (ch === '{') {
-      encodedParts.push('\\{');
-    } else if (ch === '}') {
-      encodedParts.push('\\}');
-    } else if (ch === '\n') {
-      encodedParts.push('\\par ');
-    } else if (ch === '\t') {
-      encodedParts.push('\\tab ');
-    } else {
-      const codePoint = ch.codePointAt(0) ?? 0;
-      if (codePoint <= 0x7f) {
-        encodedParts.push(ch);
-      } else if (codePoint <= 0xffff) {
-        encodedParts.push(`\\u${codePoint}?`);
-      } else {
-        // Supplementary plane character (e.g. Emoji): encode UTF-16 surrogate pair
-        const offset = codePoint - 0x10000;
-        const highSurrogate = 0xd800 + (offset >> 10);
-        const lowSurrogate = 0xdc00 + (offset & 0x3ff);
-        encodedParts.push(`\\u${highSurrogate}?\\u${lowSurrogate}?`);
+  const encodedParts: string[] = [];
+  let spanIdx = 0;
+  let curBold = false;
+  let curItalic = false;
+  let curUnderline = false;
+
+  const syncStyleState = (
+    wantBold: boolean,
+    wantItalic: boolean,
+    wantUnderline: boolean
+  ) => {
+    if (curUnderline && !wantUnderline) {
+      encodedParts.push('\\ulnone ');
+      curUnderline = false;
+    }
+    if (curItalic && !wantItalic) {
+      encodedParts.push('\\i0 ');
+      curItalic = false;
+    }
+    if (curBold && !wantBold) {
+      encodedParts.push('\\b0 ');
+      curBold = false;
+    }
+    if (!curBold && wantBold) {
+      encodedParts.push('\\b ');
+      curBold = true;
+    }
+    if (!curItalic && wantItalic) {
+      encodedParts.push('\\i ');
+      curItalic = true;
+    }
+    if (!curUnderline && wantUnderline) {
+      encodedParts.push('\\ul ');
+      curUnderline = true;
+    }
+  };
+
+  const len = plainText.length;
+  let i = 0;
+
+  while (i < len) {
+    if (normalizedSpans.length > 0) {
+      while (
+        spanIdx < normalizedSpans.length &&
+        normalizedSpans[spanIdx].to <= i
+      ) {
+        spanIdx += 1;
       }
+      const active =
+        spanIdx < normalizedSpans.length &&
+        normalizedSpans[spanIdx].from <= i &&
+        i < normalizedSpans[spanIdx].to
+          ? normalizedSpans[spanIdx]
+          : null;
+      syncStyleState(
+        Boolean(active?.bold),
+        Boolean(active?.italic),
+        Boolean(active?.underline)
+      );
+    }
+
+    const firstUnit = plainText[i];
+    if (firstUnit === '\r') {
+      encodedParts.push('\\par ');
+      i += plainText[i + 1] === '\n' ? 2 : 1;
+      continue;
+    }
+    if (firstUnit === '\n') {
+      encodedParts.push('\\par ');
+      i += 1;
+      continue;
+    }
+    if (firstUnit === '\\') {
+      encodedParts.push('\\\\');
+      i += 1;
+      continue;
+    }
+    if (firstUnit === '{') {
+      encodedParts.push('\\{');
+      i += 1;
+      continue;
+    }
+    if (firstUnit === '}') {
+      encodedParts.push('\\}');
+      i += 1;
+      continue;
+    }
+    if (firstUnit === '\t') {
+      encodedParts.push('\\tab ');
+      i += 1;
+      continue;
+    }
+
+    const codePoint = plainText.codePointAt(i) ?? 0;
+    if (codePoint <= 0x7f) {
+      encodedParts.push(firstUnit);
+      i += 1;
+    } else if (codePoint <= 0xffff) {
+      encodedParts.push(`\\u${codePoint}?`);
+      i += 1;
+    } else {
+      // Supplementary plane character (e.g. Emoji): encode UTF-16 surrogate pair
+      const offset = codePoint - 0x10000;
+      const highSurrogate = 0xd800 + (offset >> 10);
+      const lowSurrogate = 0xdc00 + (offset & 0x3ff);
+      encodedParts.push(`\\u${highSurrogate}?\\u${lowSurrogate}?`);
+      i += 2;
     }
   }
+
+  syncStyleState(false, false, false);
 
   return `{\\rtf1\\ansi\\ansicpg949\\uc1\\deff0{\\fonttbl{\\f0\\fnil\\fcharset129 Malgun Gothic;}}\\f0\\fs24 ${encodedParts.join('')}}`;
 }

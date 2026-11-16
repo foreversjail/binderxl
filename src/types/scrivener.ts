@@ -14,9 +14,20 @@ export interface BinderItem {
   children: BinderItem[];
 }
 
+export type InlineFormatMark = 'bold' | 'italic' | 'underline';
+
+export interface InlineFormatSpan {
+  from: number;
+  to: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+}
+
 export interface DocumentData {
   uuid: string;
   content: string;
+  contentFormats?: InlineFormatSpan[];
   synopsis: string;
   notes: string;
 }

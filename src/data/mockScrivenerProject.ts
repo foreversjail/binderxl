@@ -1,5 +1,6 @@
 import { BinderItem, DocumentData } from '../types/scrivener';
 import {
+  decodeRtf,
   decodeRtfToPlainText,
   encodePlainTextToRtf,
   parseScrivx,
@@ -274,9 +275,13 @@ export function hydrateBundleFromScrivenerFiles(
   const documents: Record<string, DocumentData> = {};
 
   for (const [uuid, entry] of Object.entries(rawFiles)) {
+    const decodedContent = entry.contentRtf
+      ? decodeRtf(entry.contentRtf)
+      : { text: '', formats: [] };
     documents[uuid] = {
       uuid,
-      content: decodeRtfToPlainText(entry.contentRtf),
+      content: decodedContent.text,
+      contentFormats: decodedContent.formats,
       synopsis: entry.synopsisTxt,
       notes: entry.notesRtf ? decodeRtfToPlainText(entry.notesRtf) : '',
     };
