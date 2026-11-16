@@ -11,11 +11,14 @@ import {
   RawScrivenerDocFiles,
 } from '../../data/mockScrivenerProject';
 import {
+  assertSafeScrivenerUuid,
   decodeRtf,
   decodeRtfToPlainText,
   encodePlainTextToRtf,
+  isValidScrivenerUuid,
   parseScrivx,
 } from '../scrivener';
+import { sanitizeUpstreamApiError } from '../security/credentialVault';
 import { resolvePlatformFetch } from './googleAuth';
 
 export const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -23,6 +26,8 @@ const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
 export const SCRIVX_BACKUP_FOLDER_NAME = '_backup_scrivx';
 export const MAX_SCRIVX_BACKUPS = 5;
+
+const SAFE_DRIVE_FILE_ID_REGEX = /^[A-Za-z0-9_-]{1,256}$/;
 
 export interface DriveFileMetadata {
   id: string;
@@ -45,6 +50,20 @@ export interface GoogleDriveApiClientOptions {
 
 function escapeDriveQueryValue(val: string): string {
   return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+function assertSafeDriveDeletableFileId(fileId: string): string {
+  const trimmed = typeof fileId === 'string' ? fileId.trim() : '';
+  if (
+    !trimmed ||
+    trimmed.toLowerCase() === 'root' ||
+    !SAFE_DRIVE_FILE_ID_REGEX.test(trimmed)
+  ) {
+    throw new Error(
+      `보안상 허용되지 않는 Google Drive 삭제 대상 ID입니다: "${String(fileId).slice(0, 48)}"`
+    );
+  }
+  return trimmed;
 }
 
 /**
@@ -96,7 +115,11 @@ export class GoogleDriveApiClient {
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
       throw new Error(
-        `Google Drive API 오류 (${response.status}): ${detail || response.statusText}`
+        sanitizeUpstreamApiError(
+          response.status,
+          detail || response.statusText,
+          'Google Drive API 오류'
+        )
       );
     }
 
@@ -417,11 +440,12 @@ export class GoogleDriveApiClient {
   }
 
   /**
-   * Deletes a Drive file by ID (`files.delete`).
+   * Deletes a Drive file by ID (`files.delete`), guarding against `'root'` or malformed IDs.
    */
   async deleteFile(fileId: string): Promise<void> {
+    const safeId = assertSafeDriveDeletableFileId(fileId);
     await this.authorizedFetch(
-      `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
+      `${DRIVE_API_BASE}/files/${encodeURIComponent(safeId)}?supportsAllDrives=true`,
       {
         method: 'DELETE',
       }
@@ -525,14 +549,14 @@ export async function buildDriveProjectMapping(
   }
 
   const uuidFolders = (await client.listChildren(dataFolder.id)).filter(
-    (f) => f.mimeType === DRIVE_FOLDER_MIME
+    (f) => f.mimeType === DRIVE_FOLDER_MIME && isValidScrivenerUuid(f.name)
   );
 
   const dataFoldersByUuid: Record<string, DriveDocFileEntry> = {};
 
   await Promise.all(
     uuidFolders.map(async (uFolder) => {
-      const uuid = uFolder.name.toUpperCase();
+      const uuid = assertSafeScrivenerUuid(uFolder.name);
       const innerFiles = await client.listChildren(uFolder.id);
       const entry: DriveDocFileEntry = {
         uuid,
@@ -579,7 +603,7 @@ export async function buildDriveProjectMapping(
 function collectBinderUuids(items: BinderItem[]): string[] {
   const result: string[] = [];
   for (const item of items) {
-    result.push(item.uuid.toUpperCase());
+    result.push(assertSafeScrivenerUuid(item.uuid));
     if (item.children.length > 0) {
       result.push(...collectBinderUuids(item.children));
     }
@@ -610,7 +634,7 @@ export async function openScrivProjectFromDrive(
   const allUuids = Array.from(
     new Set([
       ...collectBinderUuids(binder),
-      ...Object.keys(mapping.dataFoldersByUuid),
+      ...Object.keys(mapping.dataFoldersByUuid).map(assertSafeScrivenerUuid),
     ])
   );
 

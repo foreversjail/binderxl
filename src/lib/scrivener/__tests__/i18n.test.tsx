@@ -128,9 +128,16 @@ describe('Multi-language i18n (Korean / English only, auto-initialized from syst
     expect(container.textContent).toContain('No Project Open');
     expect(container.textContent).toContain('Continue with Google');
     expect(container.textContent).toContain('+ Open .scriv Folder on Device');
-    expect(container.textContent).toContain('+ New Text');
-    expect(container.textContent).toContain('+ New Folder');
-    expect(container.textContent).toContain('No Scrivener Project Open');
+    expect(container.textContent).toContain('Binder');
+    const addMenuBtn = container.querySelector(
+      '[data-testid="sheet-list-add-menu-btn"]'
+    ) as HTMLButtonElement | null;
+    expect(addMenuBtn).not.toBeNull();
+    await act(async () => {
+      addMenuBtn!.click();
+    });
+    expect(container.textContent).toContain('New Text');
+    expect(container.textContent).toContain('New Folder');
 
     // SettingsModal tabs render in English
     const tabs = container.querySelectorAll('[role="tab"]');
@@ -165,7 +172,7 @@ describe('Multi-language i18n (Korean / English only, auto-initialized from syst
 
     // DriveProjectExplorerModal renders in English
     expect(container.textContent).toContain(
-      'Open Scrivener Project · Select Storage'
+      'Open Project · Select Storage'
     );
     expect(container.textContent).toContain('Connect Google Drive');
 

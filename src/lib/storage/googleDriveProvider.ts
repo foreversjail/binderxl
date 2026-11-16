@@ -6,6 +6,7 @@ import {
   DRIVE_FOLDER_MIME,
   GoogleDriveApiClient,
 } from '../drive/googleDriveApi';
+import { assertSafeScrivenerUuid } from '../scrivener';
 import { StorageProjectSummary, StorageProvider } from './types';
 
 /**
@@ -116,8 +117,8 @@ export class GoogleDriveStorageProvider implements StorageProvider {
     projectRoot: string,
     uuid: string
   ): Promise<RawScrivenerDocFiles> {
+    const upperUuid = assertSafeScrivenerUuid(uuid);
     const mapping = await this.ensureMapping(projectRoot);
-    const upperUuid = uuid.toUpperCase();
     const entry = mapping.dataFoldersByUuid[upperUuid];
     if (!entry) {
       return { contentRtf: '', synopsisTxt: '', notesRtf: '' };
@@ -143,8 +144,8 @@ export class GoogleDriveStorageProvider implements StorageProvider {
     uuid: string,
     data: Partial<RawScrivenerDocFiles>
   ): Promise<{ modifiedTime?: string }> {
+    const upperUuid = assertSafeScrivenerUuid(uuid);
     const mapping = await this.ensureMapping(projectRoot);
-    const upperUuid = uuid.toUpperCase();
     let entry = mapping.dataFoldersByUuid[upperUuid];
 
     if (!entry) {
@@ -231,8 +232,8 @@ export class GoogleDriveStorageProvider implements StorageProvider {
   }
 
   async deleteDoc(projectRoot: string, uuid: string): Promise<void> {
+    const upperUuid = assertSafeScrivenerUuid(uuid);
     const mapping = await this.ensureMapping(projectRoot);
-    const upperUuid = uuid.toUpperCase();
     const entry = mapping.dataFoldersByUuid[upperUuid];
 
     if (entry?.uuidFolderId) {

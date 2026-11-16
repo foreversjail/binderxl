@@ -11,6 +11,7 @@ import {
   joinDropboxPath,
   normalizeDropboxItemPath,
 } from '../dropbox/dropboxApi';
+import { assertSafeScrivenerUuid } from '../scrivener';
 import { StorageProjectSummary, StorageProvider } from './types';
 
 export class DropboxConflictError extends Error {
@@ -292,8 +293,8 @@ export class DropboxStorageProvider implements StorageProvider {
     projectRoot: string,
     uuid: string
   ): Promise<DropboxReadDocResult> {
+    const upperUuid = assertSafeScrivenerUuid(uuid);
     const normalizedRoot = normalizeDropboxItemPath(projectRoot);
-    const upperUuid = uuid.toUpperCase();
     const uuidFolderPath = joinDropboxPath(
       normalizedRoot,
       'Files',
@@ -348,8 +349,8 @@ export class DropboxStorageProvider implements StorageProvider {
     data: Partial<RawScrivenerDocFiles>,
     options?: DropboxWriteDocOptions
   ): Promise<{ modifiedTime?: string }> {
+    const upperUuid = assertSafeScrivenerUuid(uuid);
     const normalizedRoot = normalizeDropboxItemPath(projectRoot);
-    const upperUuid = uuid.toUpperCase();
     const uuidFolderPath = joinDropboxPath(
       normalizedRoot,
       'Files',
@@ -433,8 +434,8 @@ export class DropboxStorageProvider implements StorageProvider {
   }
 
   async deleteDoc(projectRoot: string, uuid: string): Promise<void> {
+    const upperUuid = assertSafeScrivenerUuid(uuid);
     const normalizedRoot = normalizeDropboxItemPath(projectRoot);
-    const upperUuid = uuid.toUpperCase();
     const uuidFolderPath = joinDropboxPath(
       normalizedRoot,
       'Files',

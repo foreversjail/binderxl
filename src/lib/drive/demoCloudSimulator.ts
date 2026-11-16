@@ -308,7 +308,7 @@ export function resetDemoDriveCloud(): void {
 }
 
 /**
- * Simulates an external Windows PC Scrivener edit directly on the cloud file,
+ * Simulates an external PC edit directly on the cloud file,
  * advancing its `modifiedTime` so Sync Guard detects a real conflict on next upload!
  */
 export function simulateRemotePcEditOnDemoDrive(params: {
@@ -405,8 +405,8 @@ export const demoDriveFetch: typeof fetch = async (input, init) => {
   if (method === 'GET' && url.pathname.endsWith('/drive/v3/about')) {
     return jsonResponse({
       user: {
-        emailAddress: 'writer.ulysses@gmail.com',
-        displayName: 'Ulysses Scrivener Writer',
+        emailAddress: 'writer.studio@gmail.com',
+        displayName: 'BinderXL Writer',
       },
     });
   }

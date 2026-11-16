@@ -1,16 +1,32 @@
+import {
+  constantTimeEqual,
+  generateCsprngToken,
+  readEphemeralOAuthValue,
+  readVaultSecretSync,
+  sanitizeUpstreamApiError,
+  sanitizeUpstreamErrorReason,
+  VAULT_KEYS,
+  writeEphemeralOAuthValue,
+  writeVaultSecretSync,
+} from '../security/credentialVault';
+
 export const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
+export const GOOGLE_DRIVE_FILE_SCOPE =
+  'https://www.googleapis.com/auth/drive.file';
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
+export const GOOGLE_REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke';
 const GOOGLE_DRIVE_ABOUT_ENDPOINT =
   'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)';
 
-const AUTH_STORAGE_KEY = 'binderxl-google-auth-v1';
 const PKCE_VERIFIER_KEY = 'binderxl-google-pkce-verifier';
 const PKCE_STATE_KEY = 'binderxl-google-pkce-state';
 const PKCE_REDIRECT_URI_KEY = 'binderxl-google-pkce-redirect-uri';
 export const GOOGLE_CLIENT_ID_STORAGE_KEY = 'binderxl-google-client-id-v1';
 export const GOOGLE_CLIENT_SECRET_STORAGE_KEY =
-  'binderxl-google-client-secret-v1';
+  VAULT_KEYS.GOOGLE_CLIENT_SECRET;
+export const GOOGLE_DRIVE_SCOPE_MODE_STORAGE_KEY =
+  'binderxl-google-drive-scope-mode-v1';
 
 export const DEFAULT_BUILTIN_GOOGLE_CLIENT_ID =
   'binderxl-production-pkce-client.apps.googleusercontent.com';
@@ -59,7 +75,6 @@ interface GoogleAccountsWindow {
   };
 }
 
-let inMemorySession: GoogleAuthSession | null = null;
 let silentRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let lastConsumedAuthCode: string | null = null;
 let inFlightAuthCodePromise: Promise<GoogleAuthSession | null> | null = null;
@@ -92,7 +107,7 @@ export async function resolvePlatformFetch(
   return fetch;
 }
 
-function readStorage(key: string): string | null {
+function readPublicStorage(key: string): string | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       return window.localStorage.getItem(key);
@@ -103,7 +118,7 @@ function readStorage(key: string): string | null {
   return null;
 }
 
-function writeStorage(key: string, value: string | null): void {
+function writePublicStorage(key: string, value: string | null): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       if (value === null) {
@@ -118,15 +133,55 @@ function writeStorage(key: string, value: string | null): void {
 }
 
 /**
- * Step 7 Section 3.1: Reads production Google OAuth 2.0 PKCE configuration.
- * Honors runtime credentials saved in `localStorage` (when APK was built without GitHub Secrets)
- * and falls back to `.env` (`VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_CLIENT_SECRET`, `VITE_GOOGLE_OAUTH_REDIRECT_URI`).
+ * Resolves the active Google Drive OAuth scope.
+ * Defaults to `https://www.googleapis.com/auth/drive` (required to browse existing PC Scrivener `.scriv` folders),
+ * while allowing least-privilege `drive.file` mode via runtime setting or `VITE_GOOGLE_DRIVE_SCOPE=drive.file`.
  */
-export function getBuiltInGoogleOAuthConfig(): BuiltInGoogleOAuthConfig {
-  const env =
-    (import.meta as unknown as { env?: Record<string, string> }).env ?? {};
+export function resolveConfiguredGoogleDriveScope(
+  envOverride?: Record<string, string>
+): string {
+  const savedMode = (
+    readPublicStorage(GOOGLE_DRIVE_SCOPE_MODE_STORAGE_KEY) || ''
+  ).trim();
+  if (savedMode === 'drive.file' || savedMode === GOOGLE_DRIVE_FILE_SCOPE) {
+    return GOOGLE_DRIVE_FILE_SCOPE;
+  }
+  if (savedMode === 'drive' || savedMode === GOOGLE_DRIVE_SCOPE) {
+    return GOOGLE_DRIVE_SCOPE;
+  }
 
-  const storedClientId = (readStorage(GOOGLE_CLIENT_ID_STORAGE_KEY) || '').trim();
+  const env =
+    envOverride ??
+    ((import.meta as unknown as { env?: Record<string, string> }).env ?? {});
+  const envScope = (env.VITE_GOOGLE_DRIVE_SCOPE || '').trim();
+  if (envScope === 'drive.file' || envScope === GOOGLE_DRIVE_FILE_SCOPE) {
+    return GOOGLE_DRIVE_FILE_SCOPE;
+  }
+  return GOOGLE_DRIVE_SCOPE;
+}
+
+export function setConfiguredGoogleDriveScopeMode(
+  mode: 'drive' | 'drive.file' | null
+): void {
+  writePublicStorage(GOOGLE_DRIVE_SCOPE_MODE_STORAGE_KEY, mode);
+}
+
+/**
+ * Reads Google OAuth 2.0 PKCE public client configuration.
+ * Security policy: NEVER reads `VITE_GOOGLE_CLIENT_SECRET` from frontend build env variables
+ * so client secrets can never be bundled into `dist/` or Android APK assets.
+ * Runtime-supplied secrets (when using a Desktop OAuth client) are stored exclusively in the AES-256-GCM vault.
+ */
+export function getBuiltInGoogleOAuthConfig(
+  envOverride?: Record<string, string>
+): BuiltInGoogleOAuthConfig {
+  const env =
+    envOverride ??
+    ((import.meta as unknown as { env?: Record<string, string> }).env ?? {});
+
+  const storedClientId = (
+    readPublicStorage(GOOGLE_CLIENT_ID_STORAGE_KEY) || ''
+  ).trim();
   const envClientId = (
     env.VITE_GOOGLE_CLIENT_ID || DEFAULT_BUILTIN_GOOGLE_CLIENT_ID
   ).trim();
@@ -136,11 +191,9 @@ export function getBuiltInGoogleOAuthConfig(): BuiltInGoogleOAuthConfig {
       : envClientId;
 
   const storedSecret = (
-    readStorage(GOOGLE_CLIENT_SECRET_STORAGE_KEY) || ''
+    readVaultSecretSync(VAULT_KEYS.GOOGLE_CLIENT_SECRET) || ''
   ).trim();
-  const envSecret = (env.VITE_GOOGLE_CLIENT_SECRET || '').trim();
-  const rawSecret = storedSecret || envSecret;
-  const clientSecret = rawSecret.length > 0 ? rawSecret : undefined;
+  const clientSecret = storedSecret.length > 0 ? storedSecret : undefined;
 
   const nativeRedirectUri = (
     env.VITE_GOOGLE_OAUTH_REDIRECT_URI || DEFAULT_GOOGLE_DEEPLINK_REDIRECT_URI
@@ -167,7 +220,9 @@ export function isRealGoogleClientIdConfigured(clientId?: string): boolean {
 }
 
 export function hasRuntimeSavedGoogleClientId(): boolean {
-  const stored = (readStorage(GOOGLE_CLIENT_ID_STORAGE_KEY) || '').trim();
+  const stored = (
+    readPublicStorage(GOOGLE_CLIENT_ID_STORAGE_KEY) || ''
+  ).trim();
   return Boolean(stored && stored !== DEFAULT_BUILTIN_GOOGLE_CLIENT_ID);
 }
 
@@ -193,7 +248,7 @@ export function getReversedGoogleClientRedirectUri(
 }
 
 export function loadSavedGoogleClientId(): string {
-  const stored = readStorage(GOOGLE_CLIENT_ID_STORAGE_KEY);
+  const stored = readPublicStorage(GOOGLE_CLIENT_ID_STORAGE_KEY);
   if (stored && stored.trim()) {
     return stored.trim();
   }
@@ -202,20 +257,23 @@ export function loadSavedGoogleClientId(): string {
 
 export function saveGoogleClientId(clientId: string): void {
   const trimmed = clientId.trim();
-  writeStorage(GOOGLE_CLIENT_ID_STORAGE_KEY, trimmed ? trimmed : null);
+  writePublicStorage(GOOGLE_CLIENT_ID_STORAGE_KEY, trimmed ? trimmed : null);
 }
 
 export function loadSavedGoogleClientSecret(): string {
-  const stored = readStorage(GOOGLE_CLIENT_SECRET_STORAGE_KEY);
+  const stored = readVaultSecretSync(VAULT_KEYS.GOOGLE_CLIENT_SECRET);
   if (stored && stored.trim()) {
     return stored.trim();
   }
-  return getBuiltInGoogleOAuthConfig().clientSecret ?? '';
+  return '';
 }
 
 export function saveGoogleClientSecret(clientSecret: string): void {
   const trimmed = clientSecret.trim();
-  writeStorage(GOOGLE_CLIENT_SECRET_STORAGE_KEY, trimmed ? trimmed : null);
+  writeVaultSecretSync(
+    VAULT_KEYS.GOOGLE_CLIENT_SECRET,
+    trimmed ? trimmed : null
+  );
 }
 
 export function saveGoogleOAuthCredentials(params: {
@@ -229,13 +287,11 @@ export function saveGoogleOAuthCredentials(params: {
 }
 
 export function loadGoogleAuthSession(): GoogleAuthSession | null {
-  if (inMemorySession) return inMemorySession;
-  const raw = readStorage(AUTH_STORAGE_KEY);
+  const raw = readVaultSecretSync(VAULT_KEYS.GOOGLE_AUTH_SESSION);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as GoogleAuthSession;
     if (!parsed || typeof parsed.accessToken !== 'string') return null;
-    inMemorySession = parsed;
     return parsed;
   } catch {
     return null;
@@ -243,8 +299,10 @@ export function loadGoogleAuthSession(): GoogleAuthSession | null {
 }
 
 export function saveGoogleAuthSession(session: GoogleAuthSession | null): void {
-  inMemorySession = session;
-  writeStorage(AUTH_STORAGE_KEY, session ? JSON.stringify(session) : null);
+  writeVaultSecretSync(
+    VAULT_KEYS.GOOGLE_AUTH_SESSION,
+    session ? JSON.stringify(session) : null
+  );
   if (!session) {
     stopSilentTokenRefresh();
   }
@@ -252,7 +310,52 @@ export function saveGoogleAuthSession(session: GoogleAuthSession | null): void {
 
 export function clearGoogleAuthSession(): void {
   lastConsumedAuthCode = null;
+  inFlightAuthCode = null;
+  inFlightAuthCodePromise = null;
+  writeEphemeralOAuthValue(PKCE_VERIFIER_KEY, null);
+  writeEphemeralOAuthValue(PKCE_STATE_KEY, null);
+  writeEphemeralOAuthValue(PKCE_REDIRECT_URI_KEY, null);
   saveGoogleAuthSession(null);
+}
+
+/**
+ * Revokes an active Google OAuth 2.0 refresh/access token on Google's authorization server
+ * (`POST https://oauth2.googleapis.com/revoke`). Swallows network errors so local logout always succeeds.
+ */
+export async function revokeGoogleAuthToken(
+  tokenOrSession?: string | GoogleAuthSession | null,
+  fetchImpl?: typeof fetch
+): Promise<boolean> {
+  const resolvedToken =
+    typeof tokenOrSession === 'string'
+      ? tokenOrSession.trim()
+      : (() => {
+          const target =
+            tokenOrSession === undefined
+              ? loadGoogleAuthSession()
+              : tokenOrSession;
+          if (!target || target.mode === 'demo') return '';
+          return (target.refreshToken || target.accessToken || '').trim();
+        })();
+
+  if (!resolvedToken) {
+    return false;
+  }
+
+  try {
+    const effectiveFetch = await resolvePlatformFetch(fetchImpl);
+    const body = new URLSearchParams({ token: resolvedToken });
+    const response = await effectiveFetch(GOOGLE_REVOKE_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 function base64UrlEncode(bytes: Uint8Array): string {
@@ -264,83 +367,103 @@ function base64UrlEncode(bytes: Uint8Array): string {
 }
 
 /**
- * Generates an OAuth 2.0 PKCE code_verifier & S256 code_challenge (SHA-256).
+ * Generates an OAuth 2.0 PKCE code_verifier & S256 code_challenge (SHA-256) using CSPRNG only.
  */
 export async function createPkcePair(): Promise<{
   codeVerifier: string;
   codeChallenge: string;
 }> {
-  const randomBytes = new Uint8Array(32);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(randomBytes);
-  } else {
-    for (let i = 0; i < randomBytes.length; i += 1) {
-      randomBytes[i] = Math.floor(Math.random() * 256);
-    }
+  if (
+    typeof crypto === 'undefined' ||
+    typeof crypto.getRandomValues !== 'function' ||
+    !crypto.subtle
+  ) {
+    throw new Error(
+      '보안 난수 생성기(Web Crypto CSPRNG / SHA-256)를 사용할 수 없는 환경입니다.'
+    );
   }
+
+  const randomBytes = new Uint8Array(32);
+  crypto.getRandomValues(randomBytes);
   const codeVerifier = base64UrlEncode(randomBytes);
 
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const encoded = new TextEncoder().encode(codeVerifier);
-    const digest = await crypto.subtle.digest('SHA-256', encoded);
-    return {
-      codeVerifier,
-      codeChallenge: base64UrlEncode(new Uint8Array(digest)),
-    };
-  }
-
+  const encoded = new TextEncoder().encode(codeVerifier);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
   return {
     codeVerifier,
-    codeChallenge: codeVerifier,
+    codeChallenge: base64UrlEncode(new Uint8Array(digest)),
   };
 }
 
 /**
- * Builds the Google OAuth 2.0 authorization URL requesting `https://www.googleapis.com/auth/drive`
- * and `access_type=offline` with PKCE `S256` so a refresh_token is issued.
+ * Builds the Google OAuth 2.0 authorization URL with PKCE `S256` and mandatory CSPRNG `state`.
+ * Does NOT set `include_granted_scopes=true` to avoid incremental scope creep.
  */
 export async function buildGoogleOAuthAuthorizeUrl(params: {
   clientId: string;
   redirectUri: string;
   state?: string;
-}): Promise<{ url: string; codeVerifier: string }> {
+  scope?: string;
+}): Promise<{ url: string; codeVerifier: string; state: string }> {
   const { codeVerifier, codeChallenge } = await createPkcePair();
-  writeStorage(PKCE_VERIFIER_KEY, codeVerifier);
-  writeStorage(PKCE_REDIRECT_URI_KEY, params.redirectUri);
-  if (params.state) {
-    writeStorage(PKCE_STATE_KEY, params.state);
-  }
+  const effectiveState =
+    params.state && params.state.trim().length > 0
+      ? params.state.trim()
+      : `scriv_goog_${generateCsprngToken(24)}`;
+  const effectiveScope =
+    params.scope && params.scope.trim().length > 0
+      ? params.scope.trim()
+      : resolveConfiguredGoogleDriveScope();
+
+  writeEphemeralOAuthValue(PKCE_VERIFIER_KEY, codeVerifier);
+  writeEphemeralOAuthValue(PKCE_REDIRECT_URI_KEY, params.redirectUri);
+  writeEphemeralOAuthValue(PKCE_STATE_KEY, effectiveState);
 
   const query = new URLSearchParams({
     client_id: params.clientId,
     redirect_uri: params.redirectUri,
     response_type: 'code',
-    scope: GOOGLE_DRIVE_SCOPE,
+    scope: effectiveScope,
     access_type: 'offline',
     prompt: 'consent',
-    include_granted_scopes: 'true',
     code_challenge: codeChallenge,
     code_challenge_method: 'S256',
+    state: effectiveState,
   });
-  if (params.state) {
-    query.set('state', params.state);
-  }
 
   return {
     url: `${GOOGLE_AUTH_ENDPOINT}?${query.toString()}`,
     codeVerifier,
+    state: effectiveState,
   };
+}
+
+function assertAllowedGoogleAuthorizeUrl(authUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(authUrl);
+  } catch {
+    throw new Error('유효하지 않은 Google 인증 URL입니다.');
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== 'accounts.google.com' ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
+    throw new Error('허용되지 않은 외부 인증 도메인입니다.');
+  }
 }
 
 /**
  * Opens the external system default browser (Android Chrome / Samsung Internet / Windows default browser)
- * using Tauri v2's `tauri-plugin-opener` (both Rust command & JS API) with desktop `plugin-shell` fallback.
- * Never opens Google OAuth inside an embedded Android WebView (blocked by Google `403 disallowed_useragent`).
+ * using Tauri v2's `tauri-plugin-opener` with strict HTTPS origin validation.
  */
 async function openSystemAuthBrowser(authUrl: string): Promise<void> {
+  assertAllowedGoogleAuthorizeUrl(authUrl);
   const errors: string[] = [];
 
-  // 1) Primary: Native Rust `open_external_auth_url` command (`tauri_plugin_opener::OpenerExt`)
+  // 1) Primary: Native Rust `open_external_auth_url` command (enforces Rust-side host allowlist)
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('open_external_auth_url', { url: authUrl });
@@ -349,7 +472,7 @@ async function openSystemAuthBrowser(authUrl: string): Promise<void> {
     errors.push(err instanceof Error ? err.message : String(err));
   }
 
-  // 2) Secondary: `@tauri-apps/plugin-opener` JS `openUrl` (Android & Desktop supported)
+  // 2) Secondary: `@tauri-apps/plugin-opener` JS `openUrl` (scoped to https://accounts.google.com/**)
   try {
     const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(authUrl);
@@ -367,15 +490,6 @@ async function openSystemAuthBrowser(authUrl: string): Promise<void> {
     errors.push(err instanceof Error ? err.message : String(err));
   }
 
-  // 4) Desktop legacy fallback: `@tauri-apps/plugin-shell`
-  try {
-    const { open } = await import('@tauri-apps/plugin-shell');
-    await open(authUrl);
-    return;
-  } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
-  }
-
   throw new Error(
     `시스템 기본 브라우저(Chrome 등)에서 Google 로그인 창을 열지 못했습니다. (${
       errors[0] || '알 수 없는 오류'
@@ -384,11 +498,7 @@ async function openSystemAuthBrowser(authUrl: string): Promise<void> {
 }
 
 /**
- * Step 7 Section 3.2: Launches the one-click `[Google 계정으로 계속하기]` OAuth 2.0 + PKCE flow.
- * - On Tauri native runtime (Android / Windows), automatically spins up the local `127.0.0.1:<port>`
- *   loopback listener in Rust (and bounces Android Chrome back via `scrivulysses://oauth/callback`),
- *   so a single Google Cloud "Desktop app" OAuth Client ID works across Windows, Android phones, and tablets!
- * - Falls back to `scrivulysses://oauth/callback` deep-link or web redirect when appropriate.
+ * Launches the one-click `[Google 계정으로 계속하기]` OAuth 2.0 + PKCE flow.
  */
 export async function launchOneClickGoogleOAuthPkce(options?: {
   openExternalUrl?: (url: string) => Promise<void>;
@@ -401,9 +511,12 @@ export async function launchOneClickGoogleOAuthPkce(options?: {
 }> {
   const config = getBuiltInGoogleOAuthConfig();
 
-  if (!options?.openExternalUrl && !isRealGoogleClientIdConfigured(config.clientId)) {
+  if (
+    !options?.openExternalUrl &&
+    !isRealGoogleClientIdConfigured(config.clientId)
+  ) {
     throw new Error(
-      'Google Cloud OAuth 인증 키가 아직 등록되지 않았습니다. 앱 내 [인증 키 직접 입력]에 클라이언트 ID와 보안 비밀번호를 입력하거나 GitHub Secrets에 등록해 주세요.'
+      'Google Cloud OAuth 인증 키가 아직 등록되지 않았습니다. 앱 내 설정에서 클라이언트 ID를 등록해 주세요.'
     );
   }
 
@@ -414,8 +527,6 @@ export async function launchOneClickGoogleOAuthPkce(options?: {
 
   let redirectUri = isTauri ? config.nativeRedirectUri : config.webRedirectUri;
 
-  // In real Tauri runtime (Windows / Android), start the Rust 127.0.0.1:<port> loopback listener
-  // so Google OAuth "Desktop app" Client IDs work seamlessly without SHA-1 or redirect URI mismatch errors.
   if (hasTauriInternals && !options?.openExternalUrl) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
@@ -424,7 +535,6 @@ export async function launchOneClickGoogleOAuthPkce(options?: {
         redirectUri = loopbackUrl;
       }
     } catch {
-      // Fall back to configured deep-link / reversed client ID URI
       const reversed = getReversedGoogleClientRedirectUri(config.clientId);
       if (reversed && !config.clientSecret) {
         redirectUri = reversed;
@@ -432,7 +542,7 @@ export async function launchOneClickGoogleOAuthPkce(options?: {
     }
   }
 
-  const stateNonce = `scriv_${Math.random().toString(36).slice(2, 12)}`;
+  const stateNonce = `scriv_goog_${generateCsprngToken(24)}`;
 
   const { url: authUrl, codeVerifier } = await buildGoogleOAuthAuthorizeUrl({
     clientId: config.clientId,
@@ -457,9 +567,29 @@ export async function launchOneClickGoogleOAuthPkce(options?: {
 }
 
 /**
- * Step 7 Section 3.2: Handles an incoming custom Deep Link (`scrivulysses://oauth/callback?code=...`)
- * or loopback callback URL (`http://127.0.0.1:<port>/?code=...`), exchanges the Authorization Code + PKCE
- * `code_verifier` for `access_token` + `refresh_token`, persists the session, and starts Silent Refresh.
+ * Checks whether an incoming OAuth callback URL belongs to the Google PKCE flow.
+ */
+export function isGoogleOAuthCallbackUrl(callbackUrl: string): boolean {
+  try {
+    const parsed = new URL(callbackUrl);
+    const state = parsed.searchParams.get('state') || '';
+    if (state.startsWith('scriv_goog_')) {
+      return true;
+    }
+    const storedState = readEphemeralOAuthValue(PKCE_STATE_KEY);
+    if (storedState && state && constantTimeEqual(storedState, state)) {
+      return true;
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return false;
+}
+
+/**
+ * Handles an incoming custom Deep Link (`scrivulysses://oauth/callback?code=...`)
+ * or loopback callback URL (`http://127.0.0.1:<port>/?code=...`), enforces fail-closed CSRF `state`
+ * validation, exchanges the Authorization Code + PKCE `code_verifier`, and persists the encrypted session.
  */
 export async function completeGoogleOAuthCallbackUrl(
   callbackUrl: string,
@@ -475,7 +605,15 @@ export async function completeGoogleOAuthCallbackUrl(
 
   const errorParam = parsed.searchParams.get('error');
   if (errorParam) {
-    throw new Error(`Google OAuth 승인이 거부되었습니다: ${errorParam}`);
+    const desc = parsed.searchParams.get('error_description');
+    writeEphemeralOAuthValue(PKCE_STATE_KEY, null);
+    writeEphemeralOAuthValue(PKCE_VERIFIER_KEY, null);
+    writeEphemeralOAuthValue(PKCE_REDIRECT_URI_KEY, null);
+    throw new Error(
+      `Google OAuth 승인이 거부되었습니다: ${sanitizeUpstreamErrorReason(
+        desc || errorParam
+      )}`
+    );
   }
 
   const code = parsed.searchParams.get('code');
@@ -491,15 +629,34 @@ export async function completeGoogleOAuthCallbackUrl(
     return inFlightAuthCodePromise;
   }
 
-  const expectedState = readStorage(PKCE_STATE_KEY);
+  // Fail-closed OAuth 2.0 CSRF `state` verification: both expected and returned state MUST exist and match.
+  const expectedState = readEphemeralOAuthValue(PKCE_STATE_KEY);
   const returnedState = parsed.searchParams.get('state');
-  if (expectedState && returnedState && expectedState !== returnedState) {
-    throw new Error('OAuth 2.0 state 검증에 실패했습니다. 다시 시도해 주세요.');
+  if (
+    !expectedState ||
+    !returnedState ||
+    !constantTimeEqual(expectedState, returnedState)
+  ) {
+    writeEphemeralOAuthValue(PKCE_STATE_KEY, null);
+    writeEphemeralOAuthValue(PKCE_VERIFIER_KEY, null);
+    writeEphemeralOAuthValue(PKCE_REDIRECT_URI_KEY, null);
+    throw new Error(
+      'OAuth 2.0 state 검증에 실패했습니다(CSRF 보호). 다시 로그인해 주세요.'
+    );
+  }
+
+  const storedVerifier = readEphemeralOAuthValue(PKCE_VERIFIER_KEY);
+  if (!storedVerifier) {
+    writeEphemeralOAuthValue(PKCE_STATE_KEY, null);
+    writeEphemeralOAuthValue(PKCE_REDIRECT_URI_KEY, null);
+    throw new Error(
+      'PKCE 검증 코드(code_verifier)가 만료되었거나 누락되었습니다. 다시 로그인해 주세요.'
+    );
   }
 
   const config = getBuiltInGoogleOAuthConfig();
   const redirectUri =
-    readStorage(PKCE_REDIRECT_URI_KEY) ||
+    readEphemeralOAuthValue(PKCE_REDIRECT_URI_KEY) ||
     (callbackUrl.startsWith('scrivulysses://')
       ? config.nativeRedirectUri
       : callbackUrl.startsWith('http://127.0.0.1:')
@@ -515,13 +672,14 @@ export async function completeGoogleOAuthCallbackUrl(
           clientId: config.clientId,
           clientSecret: config.clientSecret,
           redirectUri,
+          codeVerifier: storedVerifier,
         },
         fetchImpl
       );
 
       lastConsumedAuthCode = code;
-      writeStorage(PKCE_STATE_KEY, null);
-      writeStorage(PKCE_REDIRECT_URI_KEY, null);
+      writeEphemeralOAuthValue(PKCE_STATE_KEY, null);
+      writeEphemeralOAuthValue(PKCE_REDIRECT_URI_KEY, null);
 
       scheduleSilentTokenRefresh(onSilentRefresh, fetchImpl);
       return session;
@@ -548,7 +706,8 @@ export async function exchangeAuthorizationCodeForTokens(
   fetchImpl?: typeof fetch
 ): Promise<GoogleAuthSession> {
   const effectiveFetch = await resolvePlatformFetch(fetchImpl);
-  const verifier = params.codeVerifier ?? readStorage(PKCE_VERIFIER_KEY) ?? '';
+  const verifier =
+    params.codeVerifier ?? readEphemeralOAuthValue(PKCE_VERIFIER_KEY) ?? '';
   const effectiveSecret =
     params.clientSecret ?? getBuiltInGoogleOAuthConfig().clientSecret;
 
@@ -573,10 +732,16 @@ export async function exchangeAuthorizationCodeForTokens(
     const errText = await response.text();
     if (errText.includes('client_secret is missing')) {
       throw new Error(
-        '클라이언트 보안 비밀번호(Client Secret)가 누락되었습니다. 데스크톱 앱 유형의 OAuth 키는 보안 비밀번호(GOCSPX-...)를 함께 입력해 주세요.'
+        '클라이언트 보안 비밀번호(Client Secret)가 누락되었습니다. 데스크톱 앱 유형의 OAuth 키는 앱 내 설정에서 보안 비밀번호를 함께 등록하거나 공개 PKCE 클라이언트(Android/iOS/Web)를 사용해 주세요.'
       );
     }
-    throw new Error(`OAuth 2.0 토큰 교환 실패 (${response.status}): ${errText}`);
+    throw new Error(
+      sanitizeUpstreamApiError(
+        response.status,
+        errText,
+        'OAuth 2.0 토큰 교환 실패'
+      )
+    );
   }
 
   const data = (await response.json()) as {
@@ -594,14 +759,14 @@ export async function exchangeAuthorizationCodeForTokens(
     accessToken: data.access_token,
     refreshToken: data.refresh_token ?? null,
     expiresAt: Date.now() + expiresInMs,
-    scope: data.scope ?? GOOGLE_DRIVE_SCOPE,
+    scope: data.scope ?? resolveConfiguredGoogleDriveScope(),
     email,
     clientId: params.clientId,
     clientSecret: effectiveSecret,
   };
 
   saveGoogleAuthSession(session);
-  writeStorage(PKCE_VERIFIER_KEY, null);
+  writeEphemeralOAuthValue(PKCE_VERIFIER_KEY, null);
   return session;
 }
 
@@ -642,7 +807,13 @@ export async function refreshGoogleAccessToken(
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`액세스 토큰 갱신 실패 (${response.status}): ${errText}`);
+    throw new Error(
+      sanitizeUpstreamApiError(
+        response.status,
+        errText,
+        '액세스 토큰 갱신 실패'
+      )
+    );
   }
 
   const data = (await response.json()) as {
@@ -667,7 +838,7 @@ export async function refreshGoogleAccessToken(
 }
 
 /**
- * Step 7 Section 3.2: Background Silent Refresh Scheduler
+ * Background Silent Refresh Scheduler
  * Proactively refreshes the OAuth 2.0 access token 90s before expiration using the stored refresh_token.
  */
 export function stopSilentTokenRefresh(): void {
@@ -715,6 +886,7 @@ export async function signInWithGoogleIdentityServices(
   const trimmedClientId = (
     clientId?.trim() || getBuiltInGoogleOAuthConfig().clientId
   ).trim();
+  const requestedScope = resolveConfiguredGoogleDriveScope();
 
   await ensureGoogleIdentityScriptLoaded();
 
@@ -728,14 +900,16 @@ export async function signInWithGoogleIdentityServices(
     (resolve, reject) => {
       const tokenClient = oauth2.initTokenClient({
         client_id: trimmedClientId,
-        scope: GOOGLE_DRIVE_SCOPE,
+        scope: requestedScope,
         callback: (resp) => {
           if (resp.error || !resp.access_token) {
             reject(
               new Error(
-                resp.error_description ||
-                  resp.error ||
-                  'Google 권한 승인이 취소되었습니다.'
+                sanitizeUpstreamErrorReason(
+                  resp.error_description ||
+                    resp.error ||
+                    'Google 권한 승인이 취소되었습니다.'
+                )
               )
             );
             return;
@@ -744,7 +918,11 @@ export async function signInWithGoogleIdentityServices(
         },
         error_callback: (err) => {
           reject(
-            new Error(err.message || 'Google 로그인 팝업이 닫혔습니다.')
+            new Error(
+              sanitizeUpstreamErrorReason(
+                err.message || 'Google 로그인 팝업이 닫혔습니다.'
+              )
+            )
           );
         },
       });
@@ -759,7 +937,7 @@ export async function signInWithGoogleIdentityServices(
     accessToken,
     refreshToken: null,
     expiresAt: Date.now() + (tokenResp.expires_in ?? 3600) * 1000,
-    scope: tokenResp.scope ?? GOOGLE_DRIVE_SCOPE,
+    scope: tokenResp.scope ?? requestedScope,
     email,
     clientId: trimmedClientId,
   };

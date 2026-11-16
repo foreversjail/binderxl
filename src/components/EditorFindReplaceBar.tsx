@@ -149,28 +149,32 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
       }}
       style={{
         backgroundColor:
-          'color-mix(in srgb, var(--surface-sheets) 94%, transparent)',
+          'color-mix(in srgb, var(--surface-sheets) 95%, transparent)',
       }}
-      className="z-20 mx-3 mb-1 mt-1 rounded-2xl border border-[var(--divider)] px-3 py-2 shadow-lg backdrop-blur-xl sm:mx-5"
+      className="z-20 border-b border-[var(--divider)] px-3 py-2 backdrop-blur-xl md:px-6"
     >
       {/* Row 1: Find Input + Match Count + Case Toggle + Prev/Next + Close */}
-      <div className="flex items-center gap-1.5">
+      <div className="mx-auto flex max-w-[39rem] items-center gap-1.5">
         <button
           type="button"
           onClick={() => setShowReplace((prev) => !prev)}
           aria-label={t.editor.findBar.toggleReplaceTitle}
           title={t.editor.findBar.toggleReplaceTitle}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-black/[0.05] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.06]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-black/[0.05] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.06]"
         >
           <ChevronRight
-            className={`h-4 w-4 transition-transform duration-150 ${
+            strokeWidth={1.6}
+            className={`h-3.5 w-3.5 transition-transform duration-150 ${
               showReplace ? 'rotate-90 text-[var(--accent)]' : ''
             }`}
           />
         </button>
 
-        <div className="relative flex min-w-0 flex-1 items-center rounded-xl bg-black/[0.04] px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-[var(--accent)] dark:bg-white/[0.06]">
-          <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+        <div className="relative flex min-w-0 flex-1 items-center rounded-md border border-[var(--divider)] bg-[var(--surface-editor)] px-2.5 py-1 focus-within:border-[var(--accent)] focus-within:ring-1 focus-within:ring-[var(--accent)]/35">
+          <Search
+            className="mr-2 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+            strokeWidth={1.6}
+          />
           <input
             ref={findInputRef}
             type="text"
@@ -203,7 +207,7 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
           {query && (
             <span
               data-testid="editor-find-match-count"
-              className="ml-2 shrink-0 text-[11px] font-medium tabular-nums text-[var(--text-muted)]"
+              className="ml-2 shrink-0 text-[11px] tabular-nums text-[var(--text-muted)]"
             >
               {matches.length > 0
                 ? t.editor.findBar.matchCount(
@@ -223,13 +227,13 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
           }}
           aria-pressed={caseSensitive}
           title={t.editor.findBar.caseSensitiveTitle}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs transition-colors ${
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs transition-colors ${
             caseSensitive
               ? 'bg-[var(--selection-bg)] font-semibold text-[var(--accent)]'
               : 'text-[var(--text-muted)] hover:bg-black/[0.05] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.06]'
           }`}
         >
-          <CaseSensitive className="h-4 w-4" />
+          <CaseSensitive className="h-4 w-4" strokeWidth={1.6} />
         </button>
 
         <button
@@ -238,9 +242,9 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
           onClick={() => stepMatch(-1)}
           aria-label={t.editor.findBar.prevMatchTitle}
           title={t.editor.findBar.prevMatchTitle}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-black/[0.05] disabled:opacity-35 dark:hover:bg-white/[0.06]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-black/[0.05] disabled:opacity-35 dark:hover:bg-white/[0.06]"
         >
-          <ChevronUp className="h-4 w-4" />
+          <ChevronUp className="h-4 w-4" strokeWidth={1.6} />
         </button>
 
         <button
@@ -249,9 +253,9 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
           onClick={() => stepMatch(1)}
           aria-label={t.editor.findBar.nextMatchTitle}
           title={t.editor.findBar.nextMatchTitle}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-black/[0.05] disabled:opacity-35 dark:hover:bg-white/[0.06]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-black/[0.05] disabled:opacity-35 dark:hover:bg-white/[0.06]"
         >
-          <ChevronDown className="h-4 w-4" />
+          <ChevronDown className="h-4 w-4" strokeWidth={1.6} />
         </button>
 
         <button
@@ -259,17 +263,20 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
           onClick={onClose}
           aria-label={t.editor.findBar.closeFindTitle}
           title={t.editor.findBar.closeFindTitle}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-black/[0.05] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.06]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-black/[0.05] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.06]"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" strokeWidth={1.6} />
         </button>
       </div>
 
       {/* Row 2: Expandable Replace Controls */}
       {showReplace && (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-9">
-          <div className="relative flex min-w-[140px] flex-1 items-center rounded-xl bg-black/[0.04] px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-[var(--accent)] dark:bg-white/[0.06]">
-            <Replace className="mr-2 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+        <div className="mx-auto mt-1.5 flex max-w-[39rem] flex-wrap items-center gap-1.5 pl-8">
+          <div className="relative flex min-w-[140px] flex-1 items-center rounded-md border border-[var(--divider)] bg-[var(--surface-editor)] px-2.5 py-1 focus-within:border-[var(--accent)] focus-within:ring-1 focus-within:ring-[var(--accent)]/35">
+            <Replace
+              className="mr-2 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+              strokeWidth={1.6}
+            />
             <input
               type="text"
               data-testid="editor-replace-input"
@@ -291,9 +298,12 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
             data-testid="editor-replace-single-btn"
             disabled={matches.length === 0}
             onClick={handleReplaceSingle}
-            className="flex h-8 shrink-0 items-center gap-1 rounded-lg bg-black/[0.05] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.09] disabled:opacity-35 dark:bg-white/[0.07] dark:hover:bg-white/[0.12]"
+            className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-[var(--divider)] bg-[var(--surface-editor)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.04] disabled:opacity-35 dark:hover:bg-white/[0.06]"
           >
-            <Replace className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <Replace
+              className="h-3.5 w-3.5 text-[var(--accent)]"
+              strokeWidth={1.6}
+            />
             <span>{t.editor.findBar.replaceButton}</span>
           </button>
 
@@ -302,9 +312,9 @@ export const EditorFindReplaceBar: React.FC<EditorFindReplaceBarProps> = ({
             data-testid="editor-replace-all-btn"
             disabled={matches.length === 0}
             onClick={handleReplaceAllClick}
-            className="flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--selection-bg)] px-2.5 text-xs font-semibold text-[var(--accent)] transition-opacity hover:opacity-90 disabled:opacity-35"
+            className="flex h-7 shrink-0 items-center gap-1 rounded-md bg-[var(--selection-bg)] px-2.5 text-xs font-semibold text-[var(--accent)] transition-opacity hover:opacity-90 disabled:opacity-35"
           >
-            <ReplaceAll className="h-3.5 w-3.5" />
+            <ReplaceAll className="h-3.5 w-3.5" strokeWidth={1.6} />
             <span>{t.editor.findBar.replaceAllButton}</span>
           </button>
         </div>

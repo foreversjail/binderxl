@@ -1,13 +1,26 @@
 import { resolvePlatformFetch } from '../drive/googleAuth';
+import {
+  constantTimeEqual,
+  generateCsprngToken,
+  readEphemeralOAuthValue,
+  readVaultSecretSync,
+  sanitizeUpstreamApiError,
+  sanitizeUpstreamErrorReason,
+  VAULT_KEYS,
+  writeEphemeralOAuthValue,
+  writeVaultSecretSync,
+} from '../security/credentialVault';
 
 export const DROPBOX_SCOPES =
   'files.metadata.read files.content.read files.content.write';
 export const DROPBOX_AUTH_ENDPOINT = 'https://www.dropbox.com/oauth2/authorize';
 export const DROPBOX_TOKEN_ENDPOINT = 'https://api.dropboxapi.com/oauth2/token';
+export const DROPBOX_REVOKE_ENDPOINT =
+  'https://api.dropboxapi.com/2/auth/token/revoke';
 export const DROPBOX_CURRENT_ACCOUNT_ENDPOINT =
   'https://api.dropboxapi.com/2/users/get_current_account';
 
-export const DROPBOX_AUTH_STORAGE_KEY = 'binderxl-dropbox-auth-v1';
+export const DROPBOX_AUTH_STORAGE_KEY = VAULT_KEYS.DROPBOX_AUTH_SESSION;
 export const DROPBOX_APP_KEY_STORAGE_KEY = 'binderxl-dropbox-app-key-v1';
 const DROPBOX_PKCE_VERIFIER_KEY = 'binderxl-dropbox-pkce-verifier';
 const DROPBOX_PKCE_STATE_KEY = 'binderxl-dropbox-pkce-state';
@@ -32,13 +45,12 @@ export interface DropboxAuthSession {
   appKey?: string;
 }
 
-let inMemoryDropboxSession: DropboxAuthSession | null = null;
 let dropboxSilentRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let lastConsumedDropboxCode: string | null = null;
 let inFlightDropboxCode: string | null = null;
 let inFlightDropboxCodePromise: Promise<DropboxAuthSession | null> | null = null;
 
-function readStorage(key: string): string | null {
+function readPublicStorage(key: string): string | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       return window.localStorage.getItem(key);
@@ -49,7 +61,7 @@ function readStorage(key: string): string | null {
   return null;
 }
 
-function writeStorage(key: string, value: string | null): void {
+function writePublicStorage(key: string, value: string | null): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       if (value === null) {
@@ -75,28 +87,25 @@ async function createDropboxPkcePair(): Promise<{
   codeVerifier: string;
   codeChallenge: string;
 }> {
-  const randomBytes = new Uint8Array(32);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(randomBytes);
-  } else {
-    for (let i = 0; i < randomBytes.length; i++) {
-      randomBytes[i] = Math.floor(Math.random() * 256);
-    }
+  if (
+    typeof crypto === 'undefined' ||
+    typeof crypto.getRandomValues !== 'function' ||
+    !crypto.subtle
+  ) {
+    throw new Error(
+      '보안 난수 생성기(Web Crypto CSPRNG / SHA-256)를 사용할 수 없는 환경입니다.'
+    );
   }
+
+  const randomBytes = new Uint8Array(32);
+  crypto.getRandomValues(randomBytes);
   const codeVerifier = base64UrlEncode(randomBytes);
 
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const encoded = new TextEncoder().encode(codeVerifier);
-    const digest = await crypto.subtle.digest('SHA-256', encoded);
-    return {
-      codeVerifier,
-      codeChallenge: base64UrlEncode(new Uint8Array(digest)),
-    };
-  }
-
+  const encoded = new TextEncoder().encode(codeVerifier);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
   return {
     codeVerifier,
-    codeChallenge: codeVerifier,
+    codeChallenge: base64UrlEncode(new Uint8Array(digest)),
   };
 }
 
@@ -108,7 +117,9 @@ export function getBuiltInDropboxOAuthConfig(): BuiltInDropboxOAuthConfig {
   const env =
     (import.meta as unknown as { env?: Record<string, string> }).env ?? {};
 
-  const storedAppKey = (readStorage(DROPBOX_APP_KEY_STORAGE_KEY) || '').trim();
+  const storedAppKey = (
+    readPublicStorage(DROPBOX_APP_KEY_STORAGE_KEY) || ''
+  ).trim();
   const envAppKey = (env.VITE_DROPBOX_APP_KEY || '').trim();
   const appKey =
     storedAppKey && storedAppKey !== 'your-dropbox-app-key'
@@ -142,7 +153,7 @@ export function isRealDropboxAppKeyConfigured(appKey?: string): boolean {
 }
 
 export function loadSavedDropboxAppKey(): string {
-  const stored = readStorage(DROPBOX_APP_KEY_STORAGE_KEY);
+  const stored = readPublicStorage(DROPBOX_APP_KEY_STORAGE_KEY);
   if (stored && stored.trim()) {
     return stored.trim();
   }
@@ -151,17 +162,15 @@ export function loadSavedDropboxAppKey(): string {
 
 export function saveDropboxAppKey(appKey: string): void {
   const trimmed = appKey.trim();
-  writeStorage(DROPBOX_APP_KEY_STORAGE_KEY, trimmed || null);
+  writePublicStorage(DROPBOX_APP_KEY_STORAGE_KEY, trimmed || null);
 }
 
 export function loadDropboxAuthSession(): DropboxAuthSession | null {
-  if (inMemoryDropboxSession) return inMemoryDropboxSession;
-  const raw = readStorage(DROPBOX_AUTH_STORAGE_KEY);
+  const raw = readVaultSecretSync(VAULT_KEYS.DROPBOX_AUTH_SESSION);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as DropboxAuthSession;
     if (parsed && typeof parsed.accessToken === 'string') {
-      inMemoryDropboxSession = parsed;
       return parsed;
     }
   } catch {
@@ -171,8 +180,10 @@ export function loadDropboxAuthSession(): DropboxAuthSession | null {
 }
 
 export function saveDropboxAuthSession(session: DropboxAuthSession): void {
-  inMemoryDropboxSession = session;
-  writeStorage(DROPBOX_AUTH_STORAGE_KEY, JSON.stringify(session));
+  writeVaultSecretSync(
+    VAULT_KEYS.DROPBOX_AUTH_SESSION,
+    JSON.stringify(session)
+  );
 }
 
 export function stopDropboxSilentTokenRefresh(): void {
@@ -184,14 +195,50 @@ export function stopDropboxSilentTokenRefresh(): void {
 
 export function clearDropboxAuthSession(): void {
   stopDropboxSilentTokenRefresh();
-  inMemoryDropboxSession = null;
   lastConsumedDropboxCode = null;
   inFlightDropboxCode = null;
   inFlightDropboxCodePromise = null;
-  writeStorage(DROPBOX_AUTH_STORAGE_KEY, null);
-  writeStorage(DROPBOX_PKCE_VERIFIER_KEY, null);
-  writeStorage(DROPBOX_PKCE_STATE_KEY, null);
-  writeStorage(DROPBOX_PKCE_REDIRECT_URI_KEY, null);
+  writeVaultSecretSync(VAULT_KEYS.DROPBOX_AUTH_SESSION, null);
+  writeEphemeralOAuthValue(DROPBOX_PKCE_VERIFIER_KEY, null);
+  writeEphemeralOAuthValue(DROPBOX_PKCE_STATE_KEY, null);
+  writeEphemeralOAuthValue(DROPBOX_PKCE_REDIRECT_URI_KEY, null);
+}
+
+/**
+ * Revokes an active Dropbox OAuth 2.0 access token (`POST /2/auth/token/revoke`).
+ * Swallows network errors so local logout never fails offline.
+ */
+export async function revokeDropboxAuthToken(
+  tokenOrSession?: string | DropboxAuthSession | null,
+  fetchImpl?: typeof fetch
+): Promise<boolean> {
+  const accessToken =
+    typeof tokenOrSession === 'string'
+      ? tokenOrSession.trim()
+      : (() => {
+          const target =
+            tokenOrSession === undefined
+              ? loadDropboxAuthSession()
+              : tokenOrSession;
+          return (target?.accessToken || '').trim();
+        })();
+
+  if (!accessToken) {
+    return false;
+  }
+
+  try {
+    const effectiveFetch = await resolvePlatformFetch(fetchImpl);
+    const res = await effectiveFetch(DROPBOX_REVOKE_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export function scheduleDropboxSilentTokenRefresh(
@@ -235,11 +282,13 @@ export async function buildDropboxOAuthAuthorizeUrl(params: {
 }): Promise<{ url: string; codeVerifier: string; state: string }> {
   const { codeVerifier, codeChallenge } = await createDropboxPkcePair();
   const effectiveState =
-    params.state ?? `scriv_dbx_${Math.random().toString(36).slice(2, 12)}`;
+    params.state && params.state.trim().length > 0
+      ? params.state.trim()
+      : `scriv_dbx_${generateCsprngToken(24)}`;
 
-  writeStorage(DROPBOX_PKCE_VERIFIER_KEY, codeVerifier);
-  writeStorage(DROPBOX_PKCE_REDIRECT_URI_KEY, params.redirectUri);
-  writeStorage(DROPBOX_PKCE_STATE_KEY, effectiveState);
+  writeEphemeralOAuthValue(DROPBOX_PKCE_VERIFIER_KEY, codeVerifier);
+  writeEphemeralOAuthValue(DROPBOX_PKCE_REDIRECT_URI_KEY, params.redirectUri);
+  writeEphemeralOAuthValue(DROPBOX_PKCE_STATE_KEY, effectiveState);
 
   const query = new URLSearchParams({
     client_id: params.appKey,
@@ -259,7 +308,25 @@ export async function buildDropboxOAuthAuthorizeUrl(params: {
   };
 }
 
+function assertAllowedDropboxAuthorizeUrl(authUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(authUrl);
+  } catch {
+    throw new Error('유효하지 않은 Dropbox 인증 URL입니다.');
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== 'www.dropbox.com' ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
+    throw new Error('허용되지 않은 외부 인증 도메인입니다.');
+  }
+}
+
 async function openDropboxSystemAuthBrowser(authUrl: string): Promise<void> {
+  assertAllowedDropboxAuthorizeUrl(authUrl);
   const errors: string[] = [];
 
   try {
@@ -281,14 +348,6 @@ async function openDropboxSystemAuthBrowser(authUrl: string): Promise<void> {
   try {
     const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(authUrl, 'inAppBrowser');
-    return;
-  } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
-  }
-
-  try {
-    const { open } = await import('@tauri-apps/plugin-shell');
-    await open(authUrl);
     return;
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err));
@@ -329,7 +388,7 @@ export async function launchOneClickDropboxOAuthPkce(options?: {
   const isTauri = options?.isNativeRuntime ?? hasTauriInternals;
 
   const redirectUri = isTauri ? config.nativeRedirectUri : config.webRedirectUri;
-  const stateNonce = `scriv_dbx_${Math.random().toString(36).slice(2, 12)}`;
+  const stateNonce = `scriv_dbx_${generateCsprngToken(24)}`;
 
   const { url: authUrl, codeVerifier } = await buildDropboxOAuthAuthorizeUrl({
     appKey,
@@ -364,8 +423,8 @@ export function isDropboxOAuthCallbackUrl(callbackUrl: string): boolean {
     if (state.startsWith('scriv_dbx_')) {
       return true;
     }
-    const storedState = readStorage(DROPBOX_PKCE_STATE_KEY);
-    if (storedState && state && storedState === state) {
+    const storedState = readEphemeralOAuthValue(DROPBOX_PKCE_STATE_KEY);
+    if (storedState && state && constantTimeEqual(storedState, state)) {
       return true;
     }
   } catch {
@@ -418,7 +477,9 @@ export async function exchangeDropboxAuthorizationCodeForTokens(
 ): Promise<DropboxAuthSession> {
   const effectiveFetch = await resolvePlatformFetch(fetchImpl);
   const verifier =
-    params.codeVerifier ?? readStorage(DROPBOX_PKCE_VERIFIER_KEY) ?? '';
+    params.codeVerifier ??
+    readEphemeralOAuthValue(DROPBOX_PKCE_VERIFIER_KEY) ??
+    '';
 
   const body = new URLSearchParams({
     code: params.code,
@@ -441,7 +502,11 @@ export async function exchangeDropboxAuthorizationCodeForTokens(
   if (!response.ok) {
     const errText = await response.text();
     throw new Error(
-      `Dropbox OAuth 2.0 토큰 교환 실패 (${response.status}): ${errText}`
+      sanitizeUpstreamApiError(
+        response.status,
+        errText,
+        'Dropbox OAuth 2.0 토큰 교환 실패'
+      )
     );
   }
 
@@ -470,13 +535,13 @@ export async function exchangeDropboxAuthorizationCodeForTokens(
   };
 
   saveDropboxAuthSession(session);
-  writeStorage(DROPBOX_PKCE_VERIFIER_KEY, null);
+  writeEphemeralOAuthValue(DROPBOX_PKCE_VERIFIER_KEY, null);
   return session;
 }
 
 /**
  * Handles an incoming Dropbox OAuth 2.0 PKCE callback URL (`scrivulysses://oauth/callback?code=...&state=scriv_dbx_...`
- * or web redirect URL), exchanges the code for tokens, persists the session, and starts Silent Refresh.
+ * or web redirect URL), enforces fail-closed CSRF `state` verification, and persists the encrypted session.
  */
 export async function completeDropboxOAuthCallbackUrl(
   callbackUrl: string,
@@ -493,8 +558,13 @@ export async function completeDropboxOAuthCallbackUrl(
   const errorParam = parsed.searchParams.get('error');
   if (errorParam) {
     const desc = parsed.searchParams.get('error_description');
+    writeEphemeralOAuthValue(DROPBOX_PKCE_STATE_KEY, null);
+    writeEphemeralOAuthValue(DROPBOX_PKCE_VERIFIER_KEY, null);
+    writeEphemeralOAuthValue(DROPBOX_PKCE_REDIRECT_URI_KEY, null);
     throw new Error(
-      `Dropbox OAuth 승인이 거부되었습니다: ${desc || errorParam}`
+      `Dropbox OAuth 승인이 거부되었습니다: ${sanitizeUpstreamErrorReason(
+        desc || errorParam
+      )}`
     );
   }
 
@@ -510,20 +580,39 @@ export async function completeDropboxOAuthCallbackUrl(
     return inFlightDropboxCodePromise;
   }
 
-  const expectedState = readStorage(DROPBOX_PKCE_STATE_KEY);
+  // Fail-closed OAuth 2.0 CSRF `state` verification
+  const expectedState = readEphemeralOAuthValue(DROPBOX_PKCE_STATE_KEY);
   const returnedState = parsed.searchParams.get('state');
-  if (expectedState && returnedState && expectedState !== returnedState) {
+  if (
+    !expectedState ||
+    !returnedState ||
+    !constantTimeEqual(expectedState, returnedState)
+  ) {
+    writeEphemeralOAuthValue(DROPBOX_PKCE_STATE_KEY, null);
+    writeEphemeralOAuthValue(DROPBOX_PKCE_VERIFIER_KEY, null);
+    writeEphemeralOAuthValue(DROPBOX_PKCE_REDIRECT_URI_KEY, null);
     throw new Error(
-      'Dropbox OAuth 2.0 state 검증에 실패했습니다. 다시 시도해 주세요.'
+      'Dropbox OAuth 2.0 state 검증에 실패했습니다(CSRF 보호). 다시 로그인해 주세요.'
+    );
+  }
+
+  const storedVerifier = readEphemeralOAuthValue(DROPBOX_PKCE_VERIFIER_KEY);
+  if (!storedVerifier) {
+    writeEphemeralOAuthValue(DROPBOX_PKCE_STATE_KEY, null);
+    writeEphemeralOAuthValue(DROPBOX_PKCE_REDIRECT_URI_KEY, null);
+    throw new Error(
+      'Dropbox PKCE 검증 코드(code_verifier)가 만료되었거나 누락되었습니다. 다시 로그인해 주세요.'
     );
   }
 
   const config = getBuiltInDropboxOAuthConfig();
   const redirectUri =
-    readStorage(DROPBOX_PKCE_REDIRECT_URI_KEY) ||
+    readEphemeralOAuthValue(DROPBOX_PKCE_REDIRECT_URI_KEY) ||
     (callbackUrl.startsWith('scrivulysses://')
       ? config.nativeRedirectUri
-      : config.webRedirectUri);
+      : callbackUrl.startsWith('http://127.0.0.1:')
+        ? `${parsed.protocol}//${parsed.host}`
+        : config.webRedirectUri);
 
   inFlightDropboxCode = code;
   inFlightDropboxCodePromise = (async () => {
@@ -533,13 +622,14 @@ export async function completeDropboxOAuthCallbackUrl(
           code,
           appKey: config.appKey,
           redirectUri,
+          codeVerifier: storedVerifier,
         },
         fetchImpl
       );
 
       lastConsumedDropboxCode = code;
-      writeStorage(DROPBOX_PKCE_STATE_KEY, null);
-      writeStorage(DROPBOX_PKCE_REDIRECT_URI_KEY, null);
+      writeEphemeralOAuthValue(DROPBOX_PKCE_STATE_KEY, null);
+      writeEphemeralOAuthValue(DROPBOX_PKCE_REDIRECT_URI_KEY, null);
 
       scheduleDropboxSilentTokenRefresh(onSilentRefresh, fetchImpl);
       return session;
@@ -587,7 +677,11 @@ export async function refreshDropboxAccessToken(
   if (!response.ok) {
     const errText = await response.text();
     throw new Error(
-      `Dropbox 액세스 토큰 갱신 실패 (${response.status}): ${errText}`
+      sanitizeUpstreamApiError(
+        response.status,
+        errText,
+        'Dropbox 액세스 토큰 갱신 실패'
+      )
     );
   }
 

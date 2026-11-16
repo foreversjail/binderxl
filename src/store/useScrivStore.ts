@@ -75,11 +75,13 @@ import {
   GOOGLE_DRIVE_SCOPE,
   GoogleAuthSession,
   GoogleDriveApiClient,
+  isGoogleOAuthCallbackUrl,
   launchOneClickGoogleOAuthPkce,
   loadGoogleAuthSession,
   loadSavedGoogleClientId,
   openScrivProjectFromDrive,
   resetDemoDriveCloud,
+  revokeGoogleAuthToken,
   saveGoogleAuthSession,
   saveGoogleClientId,
   scheduleSilentTokenRefresh,
@@ -98,10 +100,12 @@ import {
   loadSavedDropboxAppKey,
   normalizeDropboxItemPath,
   openScrivProjectFromDropbox,
+  revokeDropboxAuthToken,
   saveDropboxAppKey,
   scheduleDropboxSilentTokenRefresh,
   syncDirtyItemsToDropbox,
 } from '../lib/dropbox';
+import { hydrateCredentialVault } from '../lib/security/credentialVault';
 import {
   classifyAndroidSafUriOrigin,
   DisallowedNonLocalUriError,
@@ -833,7 +837,8 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   },
 
   hydrateFromStorage: async () => {
-    const [cachedProject, savedSettings] = await Promise.all([
+    const [, cachedProject, savedSettings] = await Promise.all([
+      hydrateCredentialVault(),
       loadCachedProject(),
       loadSavedSettings(),
     ]);
@@ -1607,7 +1612,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
   },
 
   handleOAuthCallbackUrl: async (callbackUrl, fetchImpl) => {
-    const hasGoogleState = callbackUrl.includes('state=scriv_oauth_');
+    const hasGoogleState = isGoogleOAuthCallbackUrl(callbackUrl);
     const isDropboxCallback =
       isDropboxOAuthCallbackUrl(callbackUrl) ||
       (!hasGoogleState && get().oauthPendingProvider === 'dropbox');
@@ -1893,7 +1898,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       clearTimeout(syncDebounceTimer);
       syncDebounceTimer = null;
     }
+    const prevSession = loadGoogleAuthSession();
     clearGoogleAuthSession();
+    if (prevSession?.mode === 'oauth') {
+      void revokeGoogleAuthToken(prevSession);
+    }
     set((state) => ({
       availableDriveProjects: [],
       driveStatus: {
@@ -1912,7 +1921,11 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       clearTimeout(syncDebounceTimer);
       syncDebounceTimer = null;
     }
+    const prevSession = loadDropboxAuthSession();
     clearDropboxAuthSession();
+    if (prevSession) {
+      void revokeDropboxAuthToken(prevSession);
+    }
     set((state) => ({
       availableDropboxProjects: [],
       dropboxStatus: {
@@ -2979,7 +2992,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
       const remoteXml = renameBinderItemInScrivx(
         state.rawScrivxXml,
         state.binder[0].uuid,
-        '원고 (PC Scrivener에서 수정됨)'
+        '원고 (PC에서 수정됨)'
       );
       simulateRemotePcEditOnDemoDrive({
         fileId: state.driveMapping.scrivxFileId,
@@ -2996,7 +3009,7 @@ export const useScrivStore = create<ScrivStoreState>((set, get) => ({
     const currentContent = state.documents[sheetId]?.content ?? '';
     const pcUpdatedText =
       currentContent +
-      '\n\n[Windows PC Scrivener에서 방금 추가된 문단: 클라우드 수정 시간 갱신됨]';
+      '\n\n[Windows PC에서 방금 추가된 문단: 클라우드 수정 시간 갱신됨]';
     simulateRemotePcEditOnDemoDrive({
       fileId: entry.contentFileId,
       newRawContent: encodePlainTextToRtf(pcUpdatedText),

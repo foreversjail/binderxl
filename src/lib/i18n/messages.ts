@@ -79,12 +79,20 @@ export interface AppMessages {
     containsSubitems: (count: number) => string;
     emptyFolder: string;
     sheetCountPrefix: (count: number) => string;
+    folderSummary: (sheetCount: number, totalChars: number) => string;
     emptyBodyPreview: string;
     moreMenuAria: (title: string) => string;
     currentFolderActionsAria: string;
     openLibraryAria: string;
     documentListTitle: string;
     emptyTrashButton: string;
+    addMenuAria: string;
+    addMenuTitle: string;
+    newTextMenuItem: string;
+    newFolderMenuItem: string;
+    renameCurrentFolderMenuItem: string;
+    moveCurrentFolderMenuItem: string;
+    trashCurrentFolderMenuItem: string;
     newTextButton: string;
     newFolderButton: string;
     cannotAddTextInTrash: string;
@@ -97,6 +105,7 @@ export interface AppMessages {
     renameItemTitle: string;
     addSubfolderTitle: string;
     folderNamePlaceholder: string;
+    searchTriggerPlaceholder: string;
     searchProjectAria: string;
     searchProjectTitle: string;
     searchProjectPlaceholder: string;
@@ -129,6 +138,8 @@ export interface AppMessages {
     closeSplitPaneAria: string;
     quickFocusAria: string;
     quickFocusTitle: string;
+    distractionFreeAria: string;
+    distractionFreeTitle: string;
     synopsisNotesAria: string;
     synopsisNotesTitle: string;
     syncStatusAria: string;
@@ -150,6 +161,16 @@ export interface AppMessages {
     openScrivProjectButton: string;
     createNewTextSheetButton: string;
     counterBadgeTitle: string;
+    readingTime: (minutes: number) => string;
+    footerSyncShort: {
+      savedAuto: string;
+      savedManual: string;
+      saving: string;
+      pending: (dirty: number) => string;
+      offline: (dirty: number) => string;
+      conflict: string;
+      error: string;
+    };
     bubbleMenu: {
       toolbarAria: string;
       boldAria: string;
@@ -498,7 +519,8 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
     },
     library: {
       noProjectOpen: '열린 프로젝트 없음',
-      emptySystemFolderTitle: (_type, fallback) => fallback,
+      emptySystemFolderTitle: (_type, fallback) =>
+        fallback.replace(/쓰레기통/g, '휴지통'),
       collapseSubfolders: '하위 폴더 접기',
       expandSubfolders: '하위 폴더 펼치기',
       folderMenu: '폴더 메뉴',
@@ -529,7 +551,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       openLocalFailed: '로컬 .scriv 폴더를 열지 못했습니다.',
       recentLocalProjects: '최근 열어본 로컬 프로젝트',
       reopenRecentFailed: '최근 로컬 프로젝트를 다시 열지 못했습니다.',
-      binderLibrary: '바인더 라이브러리',
+      binderLibrary: '바인더',
       newRootFolder: '새 최상위 폴더',
       openSettingsAria: '환경설정 열기',
       renameFolderTitle: '폴더 이름 수정',
@@ -540,12 +562,21 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       containsSubitems: (count) => `하위 항목 ${count}개 포함`,
       emptyFolder: '비어 있는 폴더',
       sheetCountPrefix: (count) => `시트 ${count}개 · `,
+      folderSummary: (sheetCount, totalChars) =>
+        `${sheetCount.toLocaleString('ko-KR')}개 시트 · ${totalChars.toLocaleString('ko-KR')}자`,
       emptyBodyPreview: '본문이 비어 있습니다.',
       moreMenuAria: (title) => `${title} 더보기 메뉴`,
       currentFolderActionsAria: '현재 폴더 관리 메뉴',
       openLibraryAria: '라이브러리 열기',
       documentListTitle: '문서 목록',
       emptyTrashButton: '비우기',
+      addMenuAria: '새 항목 추가',
+      addMenuTitle: '새 텍스트 또는 새 폴더 추가',
+      newTextMenuItem: '새 텍스트',
+      newFolderMenuItem: '새 폴더',
+      renameCurrentFolderMenuItem: '폴더 이름 수정',
+      moveCurrentFolderMenuItem: '다른 폴더로 이동',
+      trashCurrentFolderMenuItem: '휴지통으로 이동',
       newTextButton: '+ 새 텍스트',
       newFolderButton: '+ 새 폴더',
       cannotAddTextInTrash: '휴지통 내부에서는 새 텍스트를 추가할 수 없습니다',
@@ -555,10 +586,11 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       trashIsEmpty: '휴지통이 비어 있습니다',
       noDocumentsInFolder: '이 폴더에 문서가 없습니다',
       emptyFolderGuide:
-        '상단의 [+ 새 텍스트] 또는 [+ 새 폴더] 버튼을 눌러 집필을 시작하세요.',
+        '상단 [+] 버튼을 눌러 새 텍스트 또는 새 폴더를 추가해 집필을 시작하세요.',
       renameItemTitle: '이름 수정',
       addSubfolderTitle: '새 하위 폴더 추가',
       folderNamePlaceholder: '폴더 이름을 입력하세요',
+      searchTriggerPlaceholder: '시트 검색',
       searchProjectAria: '프로젝트 통합 검색',
       searchProjectTitle: '프로젝트 통합 검색 (Ctrl+Shift+F)',
       searchProjectPlaceholder: '제목 · 본문 · 시놉시스 · 노트 통합 검색...',
@@ -591,6 +623,8 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       closeSplitPaneAria: '스플릿 뷰 닫기',
       quickFocusAria: '집필 집중 모드 빠른 토글',
       quickFocusTitle: '타자기 모드 · 문단 포커스 · 스마트 구두점 빠른 설정',
+      distractionFreeAria: '집중 모드 전환',
+      distractionFreeTitle: '집중 모드 (사이드바 숨기기)',
       synopsisNotesAria: '시놉시스 및 문서 노트',
       synopsisNotesTitle: '시놉시스 & 문서 노트 플로팅 카드',
       syncStatusAria: '동기화 상태',
@@ -606,15 +640,26 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       smartPunctDesc: '… · ― · “” · ‘’ 자동 변환',
       counterDisplayHeading: '카운터 표시 방식',
       noSheetSelectedTitle: '선택된 텍스트 시트가 없습니다',
-      noProjectOpenTitle: '열린 Scrivener 프로젝트가 없습니다',
+      noProjectOpenTitle: '열린 프로젝트가 없습니다',
       noSheetSelectedDesc:
         '문서 목록에서 시트를 선택하거나 새 텍스트 시트를 만들어 집필을 시작하세요.',
       noProjectOpenDesc:
-        'Google Drive 또는 기기 내부의 .scriv 프로젝트를 열어 원고를 불러오거나 새 시트를 생성하세요.',
-      openScrivProjectButton: 'Scrivener 프로젝트 열기',
+        'Google Drive, Dropbox 또는 기기 내부의 .scriv 프로젝트를 열어 원고를 불러오거나 새 시트를 생성하세요.',
+      openScrivProjectButton: '프로젝트 열기',
       createNewTextSheetButton: '새 텍스트 시트 만들기',
       counterBadgeTitle:
         '클릭하여 글자수(공백 포함) / 글자수(공백 미포함) / 단어수 전환',
+      readingTime: (minutes) => `약 ${minutes}분 읽기`,
+      footerSyncShort: {
+        savedAuto: '자동 저장됨',
+        savedManual: '저장됨',
+        saving: '저장 중…',
+        pending: (dirty) => `변경 ${dirty}건 대기`,
+        offline: (dirty) =>
+          dirty > 0 ? `오프라인 · 대기 ${dirty}건` : '오프라인 보관됨',
+        conflict: '동기화 충돌 감지',
+        error: '동기화 오류',
+      },
       bubbleMenu: {
         toolbarAria: '텍스트 서식 플로팅 메뉴',
         boldAria: '굵게',
@@ -721,7 +766,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         customGroupLabel: '사용자 저장 프리셋',
         customPresetMeta: (name, fontSize, lineHeight) =>
           `${name} (${fontSize}px · 줄간격 ${lineHeight})`,
-        newPresetPlaceholder: '새 프리셋 이름 (예: 새벽 집필용 리디바탕)',
+        newPresetPlaceholder: '새 프리셋 이름',
         newPresetAria: '새 프리셋 이름',
         saveAsNewPresetButton: '새 프리셋으로 저장',
         deleteCurrentPresetButton: '현재 프리셋 삭제',
@@ -826,13 +871,13 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         dropboxStatusConnected: (dirty) =>
           `Dropbox OAuth 2.0 (PKCE) 연결됨 · 대기 중인 변경 ${dirty}건`,
         dropboxStatusDisconnected:
-          'Dropbox 계정을 연결하여 스크리브너 .scriv 프로젝트를 불러오세요',
+          'Dropbox 계정을 연결하여 클라우드 .scriv 프로젝트를 불러오세요',
         continueWithDropbox: 'Dropbox 계정으로 계속하기',
         dropboxBrowserAuthStartedNotice:
           '시스템 기본 브라우저에서 Dropbox 계정 승인을 진행해 주세요.',
         dropboxOauthOpenFailed: 'Dropbox OAuth 로그인 창을 열지 못했습니다.',
         dropboxLoggedOutNotice: 'Dropbox 연결이 로그아웃되었습니다.',
-        openExplorerSwitchButton: 'Scrivener 프로젝트 열기 · 저장소 전환',
+        openExplorerSwitchButton: '프로젝트 열기 · 저장소 전환',
         localSectionTitle: '내 기기(로컬) .scriv 폴더 직접 연동',
         localOpenedPath: (path) => `열린 경로: ${path}`,
         localSectionDesc:
@@ -850,11 +895,11 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         syncCompletedNotice: '지금 즉시 동기화가 완료되었습니다.',
         cacheClearedNotice:
           '로컬 IndexedDB 오프라인 캐시 및 대기열이 초기화되었습니다.',
-        devToolsToggle: '네트워크 오프라인 전환 및 Scrivener 원문 검증 도구',
+        devToolsToggle: '네트워크 오프라인 전환 및 원문 검증 도구',
         switchOfflineButton: '오프라인 상태 전환',
         restoreOnlineButton: '온라인 복구 (대기열 전송)',
-        closeRawInspector: 'Scrivener 3 원문(.scrivx / RTF) 닫기',
-        openRawInspector: 'Scrivener 3 실시간 원문(.scrivx / RTF) 확인',
+        closeRawInspector: '프로젝트 원문(.scrivx / RTF) 닫기',
+        openRawInspector: '프로젝트 실시간 원문(.scrivx / RTF) 확인',
         noSelectedTextSheet: '(선택된 텍스트 시트가 없습니다)',
       },
     },
@@ -886,7 +931,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       blockedExternalCloudInLocalError:
         '외부 클라우드 및 가상 저장소 경로는 로컬 저장소 열기에서 지원되지 않습니다. 기기 내장 저장소(Documents, Download 등)에 있는 .scriv 폴더를 선택해 주세요.',
       dialogAria: '프로젝트 열기 및 저장소 전환',
-      headerTitle: 'Scrivener 프로젝트 열기 · 저장소 선택',
+      headerTitle: '프로젝트 열기 · 저장소 선택',
       headerSubtitle:
         'Google Drive · Dropbox 클라우드 연동 또는 내 기기 내부 폴더 직접 열기',
       closeAria: '프로젝트 탐색기 닫기',
@@ -895,7 +940,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         '원클릭 OAuth 로그인 · 클라우드 폴더 직접 탐색 및 열기',
       connectDropboxCardTitle: 'Dropbox 연결하기',
       connectDropboxCardDesc:
-        'OAuth 2.0 PKCE 직결 연동 · 스크리브너 표준 .scriv 동기화',
+        'OAuth 2.0 PKCE 직결 연동 · 클라우드 .scriv 실시간 동기화',
       cloudActiveBadge: '클라우드 활성',
       dropboxActiveBadge: 'Dropbox 활성',
       googleAccountConnected: 'Google 계정 연결됨',
@@ -984,9 +1029,9 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       latestCloudTime: '클라우드 최신 수정 (PC)',
       myLocalTime: '내 로컬 수정 시간',
       explanation:
-        '앱에서 문서를 불러온 이후 Google Drive의 파일이 다른 기기(예: Windows PC용 Scrivener)에서 수정되었습니다. 처리 방식을 선택해 주세요.',
+        '앱에서 문서를 불러온 이후 Google Drive의 파일이 다른 기기(예: PC 데스크톱 환경)에서 수정되었습니다. 처리 방식을 선택해 주세요.',
       explanationDropbox:
-        '앱에서 문서를 불러온 이후 Dropbox의 파일이 다른 기기(예: Windows/Mac용 Scrivener)에서 수정되었습니다. 처리 방식을 선택해 주세요.',
+        '앱에서 문서를 불러온 이후 Dropbox의 파일이 다른 기기(예: PC/Mac 데스크톱 환경)에서 수정되었습니다. 처리 방식을 선택해 주세요.',
       splitSaveTitle: '안전하게 새 파일로 분리 저장 (권장)',
       splitSaveDesc:
         '바인더의 동일 위치에 “원래제목 (모바일 사본_날짜)” 새 문서(새 UUID)를 생성하여 PC 원고와 모바일 원고를 둘 다 100% 보존합니다.',
@@ -1046,10 +1091,14 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         if (type === 'ResearchFolder' && fallback === '자료 (Research)') {
           return 'Research';
         }
-        if (type === 'TrashFolder' && fallback === '휴지통 (Trash)') {
+        const normalizedFallback = fallback.replace(/쓰레기통/g, '휴지통');
+        if (
+          type === 'TrashFolder' &&
+          (normalizedFallback === '휴지통 (Trash)' || normalizedFallback === '휴지통')
+        ) {
           return 'Trash';
         }
-        return fallback;
+        return normalizedFallback;
       },
       collapseSubfolders: 'Collapse subfolders',
       expandSubfolders: 'Expand subfolders',
@@ -1080,26 +1129,36 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       openLocalScrivButton: '+ Open .scriv Folder on Device',
       openLocalFailed: 'Failed to open local .scriv folder.',
       recentLocalProjects: 'Recent Local Projects',
+      oneTapReopenHint: 'One-tap reopen',
       reopenRecentFailed: 'Failed to reopen recent local project.',
-      binderLibrary: 'Binder Library',
+      binderLibrary: 'Binder',
       newRootFolder: 'New Root Folder',
       openSettingsAria: 'Open settings',
       renameFolderTitle: 'Rename Folder',
       addNewRootFolderTitle: 'New Root Folder',
       folderNamePlaceholder: 'Enter folder name',
-    },
+    } as AppMessages['library'],
     sheets: {
       containsSubitems: (count) =>
         `Contains ${count} ${count === 1 ? 'item' : 'items'}`,
       emptyFolder: 'Empty folder',
       sheetCountPrefix: (count) =>
         `${count} ${count === 1 ? 'sheet' : 'sheets'} · `,
+      folderSummary: (sheetCount, totalChars) =>
+        `${sheetCount.toLocaleString('en-US')} ${sheetCount === 1 ? 'sheet' : 'sheets'} · ${totalChars.toLocaleString('en-US')} ${totalChars === 1 ? 'char' : 'chars'}`,
       emptyBodyPreview: 'Document is empty.',
       moreMenuAria: (title) => `More actions for ${title}`,
       currentFolderActionsAria: 'Current folder actions',
       openLibraryAria: 'Open library',
       documentListTitle: 'Documents',
       emptyTrashButton: 'Empty',
+      addMenuAria: 'Add new item',
+      addMenuTitle: 'Add new text or folder',
+      newTextMenuItem: 'New Text',
+      newFolderMenuItem: 'New Folder',
+      renameCurrentFolderMenuItem: 'Rename Folder',
+      moveCurrentFolderMenuItem: 'Move to Folder',
+      trashCurrentFolderMenuItem: 'Move to Trash',
       newTextButton: '+ New Text',
       newFolderButton: '+ New Folder',
       cannotAddTextInTrash: 'Cannot create new text sheets inside Trash',
@@ -1109,10 +1168,11 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       trashIsEmpty: 'Trash is empty',
       noDocumentsInFolder: 'No documents in this folder',
       emptyFolderGuide:
-        'Tap [+ New Text] or [+ New Folder] above to start writing.',
+        'Tap [+] above to add a new text sheet or folder and start writing.',
       renameItemTitle: 'Rename',
       addSubfolderTitle: 'New Subfolder',
       folderNamePlaceholder: 'Enter folder name',
+      searchTriggerPlaceholder: 'Search sheets',
       searchProjectAria: 'Search across project',
       searchProjectTitle: 'Project-wide Search (Ctrl+Shift+F)',
       searchProjectPlaceholder: 'Search titles, body, synopsis, notes...',
@@ -1148,6 +1208,8 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       quickFocusAria: 'Quick writing focus toggles',
       quickFocusTitle:
         'Quick toggles for Typewriter Mode, Paragraph Focus & Smart Punctuation',
+      distractionFreeAria: 'Toggle focus mode',
+      distractionFreeTitle: 'Focus Mode (Hide sidebars)',
       synopsisNotesAria: 'Synopsis and document notes',
       synopsisNotesTitle: 'Synopsis & Document Notes Floating Card',
       syncStatusAria: 'Sync status',
@@ -1163,15 +1225,26 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       smartPunctDesc: 'Auto-convert … · ― · “” · ‘’',
       counterDisplayHeading: 'Counter Display',
       noSheetSelectedTitle: 'No Text Sheet Selected',
-      noProjectOpenTitle: 'No Scrivener Project Open',
+      noProjectOpenTitle: 'No Project Open',
       noSheetSelectedDesc:
         'Select a sheet from the document list or create a new text sheet to begin writing.',
       noProjectOpenDesc:
-        'Open a .scriv project from Google Drive or on-device storage, or create a new sheet.',
-      openScrivProjectButton: 'Open Scrivener Project',
+        'Open a .scriv project from Google Drive, Dropbox, or on-device storage, or create a new sheet.',
+      openScrivProjectButton: 'Open Project',
       createNewTextSheetButton: 'Create New Text Sheet',
       counterBadgeTitle:
         'Click to cycle Characters (with spaces) / Characters (no spaces) / Word Count',
+      readingTime: (minutes) => `~${minutes} min read`,
+      footerSyncShort: {
+        savedAuto: 'Auto-saved',
+        savedManual: 'Saved',
+        saving: 'Saving…',
+        pending: (dirty) => `${dirty} pending`,
+        offline: (dirty) =>
+          dirty > 0 ? `Offline · ${dirty} queued` : 'Saved offline',
+        conflict: 'Sync conflict',
+        error: 'Sync error',
+      },
       bubbleMenu: {
         toolbarAria: 'Inline text formatting menu',
         boldAria: 'Bold',
@@ -1277,7 +1350,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         customGroupLabel: 'Saved Custom Presets',
         customPresetMeta: (name, fontSize, lineHeight) =>
           `${name} (${fontSize}px · Line ${lineHeight})`,
-        newPresetPlaceholder: 'New preset name (e.g. Late Night Serif)',
+        newPresetPlaceholder: 'New preset name',
         newPresetAria: 'New preset name',
         saveAsNewPresetButton: 'Save as New Preset',
         deleteCurrentPresetButton: 'Delete Preset',
@@ -1384,13 +1457,13 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         dropboxStatusConnected: (dirty) =>
           `Dropbox OAuth 2.0 (PKCE) connected · ${dirty} pending change(s)`,
         dropboxStatusDisconnected:
-          'Connect your Dropbox account to open Scrivener .scriv projects',
+          'Connect your Dropbox account to open cloud .scriv projects',
         continueWithDropbox: 'Continue with Dropbox',
         dropboxBrowserAuthStartedNotice:
           'Please complete Dropbox account authorization in your system browser.',
         dropboxOauthOpenFailed: 'Failed to open Dropbox OAuth sign-in window.',
         dropboxLoggedOutNotice: 'Signed out from Dropbox.',
-        openExplorerSwitchButton: 'Open Scrivener Project · Switch Storage',
+        openExplorerSwitchButton: 'Open Project · Switch Storage',
         localSectionTitle: 'On-Device Local .scriv Folder',
         localOpenedPath: (path) => `Open path: ${path}`,
         localSectionDesc:
@@ -1408,11 +1481,11 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         syncCompletedNotice: 'Immediate sync completed.',
         cacheClearedNotice:
           'Cleared local IndexedDB offline cache and sync queue.',
-        devToolsToggle: 'Offline Simulation & Raw Scrivener Inspector',
+        devToolsToggle: 'Offline Simulation & Raw Project Inspector',
         switchOfflineButton: 'Simulate Offline Mode',
         restoreOnlineButton: 'Restore Online (Flush Queue)',
-        closeRawInspector: 'Hide Raw Scrivener 3 (.scrivx / RTF)',
-        openRawInspector: 'Inspect Live Scrivener 3 (.scrivx / RTF)',
+        closeRawInspector: 'Hide Raw Project Files (.scrivx / RTF)',
+        openRawInspector: 'Inspect Live Project Files (.scrivx / RTF)',
         noSelectedTextSheet: '(No text sheet selected)',
       },
     },
@@ -1443,7 +1516,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       blockedExternalCloudInLocalError:
         'External cloud or virtual storage locations are not supported in Local Mode. Please select a .scriv folder stored on your device internal storage (e.g. Documents or Download).',
       dialogAria: 'Open project and switch storage',
-      headerTitle: 'Open Scrivener Project · Select Storage',
+      headerTitle: 'Open Project · Select Storage',
       headerSubtitle:
         'Connect Google Drive or Dropbox cloud folders, or open a local folder on your device',
       closeAria: 'Close project explorer',
@@ -1452,7 +1525,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
         'One-click OAuth sign-in · Browse & open cloud folders directly',
       connectDropboxCardTitle: 'Connect Dropbox',
       connectDropboxCardDesc:
-        'Direct OAuth 2.0 PKCE sync · Scrivener standard .scriv cloud',
+        'Direct OAuth 2.0 PKCE sync · Real-time cloud .scriv sync',
       cloudActiveBadge: 'Cloud Active',
       dropboxActiveBadge: 'Dropbox Active',
       googleAccountConnected: 'Google Account Connected',
@@ -1543,9 +1616,9 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       latestCloudTime: 'Latest Cloud Edit (PC)',
       myLocalTime: 'My Local Edit Timestamp',
       explanation:
-        'This file on Google Drive was modified on another device (e.g. Scrivener on PC) after you opened it. Choose how to resolve this conflict.',
+        'This file on Google Drive was modified on another device (e.g. PC desktop) after you opened it. Choose how to resolve this conflict.',
       explanationDropbox:
-        'This file on Dropbox was modified on another device (e.g. Scrivener on PC/Mac) after you opened it. Choose how to resolve this conflict.',
+        'This file on Dropbox was modified on another device (e.g. PC/Mac desktop) after you opened it. Choose how to resolve this conflict.',
       splitSaveTitle: 'Save Safely as Separate Copy (Recommended)',
       splitSaveDesc:
         'Creates a new sheet “Title (Mobile Copy_Date)” with a new UUID in the same Binder folder so both PC and mobile versions are 100% preserved.',

@@ -574,7 +574,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
         paddingLeft: 'var(--safe-area-left)',
         paddingRight: 'var(--safe-area-right)',
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={() => setOpen(false)}
     >
       <div
@@ -584,15 +584,17 @@ export const DriveProjectExplorerModal: React.FC = () => {
         style={{
           paddingBottom: 'var(--safe-area-bottom)',
         }}
-        className="flex max-h-[calc(var(--app-height,100dvh)-1rem)] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:max-h-[90vh] sm:rounded-2xl sm:!pb-0"
+        className="flex max-h-[calc(var(--app-height,100dvh)-1rem)] w-full max-w-5xl flex-col overflow-hidden rounded-t-xl border border-[var(--divider)] bg-[var(--surface-editor)] text-[var(--text-primary)] shadow-2xl sm:max-h-[90vh] sm:rounded-lg sm:!pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[var(--divider)] px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--divider)] bg-[var(--surface-sheets)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <FolderSearch className="h-5 w-5 text-[var(--accent)]" />
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)] text-[var(--accent)]">
+              <FolderSearch className="h-4 w-4" strokeWidth={1.6} />
+            </span>
             <div>
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              <h2 className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
                 {t.explorer.headerTitle}
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
@@ -605,16 +607,16 @@ export const DriveProjectExplorerModal: React.FC = () => {
             type="button"
             onClick={() => setOpen(false)}
             aria-label={t.explorer.closeAria}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-black/5 dark:hover:bg-white/5"
+            className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.6} />
           </button>
         </div>
 
         {/* Scrollable Body: Two Intuitive Large Cards (Step 7 Section 5) */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6">
           {visibleError && (
-            <div className="rounded-xl bg-rose-500/10 px-4 py-3 text-xs font-medium leading-relaxed text-rose-600 dark:text-rose-400">
+            <div className="rounded-lg bg-rose-500/10 px-4 py-3 text-xs font-medium leading-relaxed text-rose-600 dark:text-rose-400">
               {visibleError}
             </div>
           )}
@@ -625,18 +627,18 @@ export const DriveProjectExplorerModal: React.FC = () => {
                ============================================================== */}
             <section
               data-testid="launcher-card-gdrive"
-              className={`flex flex-col justify-between rounded-2xl border p-5 transition-all ${
+              className={`flex flex-col justify-between rounded-lg border p-4 transition-colors ${
                 storageKind === 'gdrive' &&
                 (driveStatus.connected || driveMapping)
-                  ? 'border-[var(--accent)]/60 bg-[var(--surface-library)] shadow-sm'
-                  : 'border-[var(--divider)] bg-[var(--surface-library)]/70'
+                  ? 'border-[var(--accent)]/60 bg-[var(--surface-sheets)]'
+                  : 'border-[var(--divider)] bg-[var(--surface-sheets)]'
               }`}
             >
               <div className="space-y-4">
                 {/* Card Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white shadow-sm ring-1 ring-black/5 dark:bg-white/10">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)]">
                       <GoogleDriveLogoIcon className="h-6 w-6" />
                     </span>
                     <div>
@@ -656,7 +658,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                 </div>
 
                 {/* One-Click PKCE Google Sign-In & Account Status */}
-                <div className="space-y-2.5 rounded-xl border border-[var(--divider)] bg-[var(--surface-editor)] p-3.5">
+                <div className="space-y-2.5 rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)] p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
@@ -679,7 +681,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           setShowDriveFolderPicker(false);
                           disconnectGoogleDrive();
                         }}
-                        className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-black/[0.05] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/[0.09] dark:bg-white/[0.08]"
+                        className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         <span>{t.common.logout}</span>
@@ -691,7 +693,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     type="button"
                     disabled={isOAuthPending}
                     onClick={() => void handleOneClickGoogleSignIn()}
-                    className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
+                    className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white">
                       <GoogleDriveLogoIcon className="h-3.5 w-3.5" />
@@ -708,7 +710,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       type="button"
                       data-testid="open-gdrive-folder-picker-btn"
                       onClick={() => void handleToggleDriveFolderPicker()}
-                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--selection-bg)] px-4 text-xs font-semibold text-[var(--accent)] ring-1 ring-[var(--accent)]/30 transition-opacity hover:opacity-90"
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--selection-bg)] px-4 text-xs font-semibold text-[var(--accent)] ring-1 ring-[var(--accent)]/30 transition-opacity hover:opacity-90"
                     >
                       <FolderOpen className="h-4 w-4 shrink-0" />
                       <span>
@@ -729,7 +731,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           openAuthKeySetupForm();
                         }
                       }}
-                      className="flex min-h-[32px] w-full items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+                      className="flex min-h-[32px] w-full items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
                     >
                       <KeyRound className="h-3 w-3" />
                       <span>
@@ -743,7 +745,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                   {showAuthKeySetup && (
                     <form
                       onSubmit={(e) => void handleSaveAuthKeysAndLogin(e)}
-                      className="space-y-2 rounded-xl border border-[var(--divider)] bg-[var(--surface-library)] p-3"
+                      className="space-y-2 rounded-lg border border-[var(--divider)] bg-[var(--surface-library)] p-3"
                     >
                       <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
                         {t.explorer.authKeySetupGuidePrefix}
@@ -756,7 +758,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         onChange={(e) => setAuthClientIdDraft(e.target.value)}
                         placeholder={t.explorer.clientIdPlaceholder}
                         aria-label={t.explorer.clientIdAria}
-                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 font-mono text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
+                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
                       />
                       <input
                         type="password"
@@ -766,7 +768,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         }
                         placeholder={t.explorer.clientSecretPlaceholder}
                         aria-label={t.explorer.clientSecretAria}
-                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 font-mono text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
+                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
                       />
                       <div className="flex gap-2 pt-0.5">
                         <button
@@ -778,7 +780,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setShowAuthKeySetup(false)}
-                          className="flex min-h-[40px] items-center justify-center rounded-lg bg-black/[0.05] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.08]"
+                          className="flex min-h-[40px] items-center justify-center rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--binder-hover)]"
                         >
                           {t.common.cancel}
                         </button>
@@ -790,7 +792,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleCancelOAuthPending}
-                      className="flex min-h-[34px] w-full items-center justify-center rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+                      className="flex min-h-[34px] w-full items-center justify-center rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
                     >
                       {t.explorer.cancelOAuthPendingButton}
                     </button>
@@ -801,11 +803,11 @@ export const DriveProjectExplorerModal: React.FC = () => {
                 {driveStatus.connected && showDriveFolderPicker && (
                   <div
                     data-testid="gdrive-folder-picker-panel"
-                    className="space-y-2.5 rounded-xl border border-[var(--accent)]/40 bg-[var(--surface-editor)] p-3"
+                    className="space-y-2.5 rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)] p-3"
                   >
                     {/* Source Switcher + New Folder Button */}
                     <div className="flex items-center justify-between gap-2">
-                      <div className="inline-flex rounded-lg bg-black/[0.05] p-0.5 dark:bg-white/[0.08]">
+                      <div className="inline-flex rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] p-0.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -838,7 +840,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                             type="button"
                             onClick={() => void handleStepUpDriveFolder()}
                             aria-label={t.explorer.stepUpAria}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-black/[0.04] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.06]"
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--binder-hover)]"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                             <span>{t.explorer.stepUpLabel}</span>
@@ -849,7 +851,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           onClick={() =>
                             setShowNewDriveFolderForm((prev) => !prev)
                           }
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-black/[0.04] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-black/[0.08] dark:bg-white/[0.06]"
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--binder-hover)]"
                         >
                           <FolderPlus className="h-3.5 w-3.5" />
                           <span>{t.common.newFolder}</span>
@@ -858,7 +860,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     </div>
 
                     {/* Breadcrumb Trail */}
-                    <div className="flex flex-wrap items-center gap-1 rounded-lg bg-black/[0.025] px-2.5 py-1.5 text-[11px] dark:bg-white/[0.03]">
+                    <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-sheets)] px-2.5 py-1.5 text-[11px]">
                       {driveBreadcrumbs.map((crumb, idx) => (
                         <React.Fragment key={`${crumb.id}-${idx}`}>
                           {idx > 0 && (
@@ -922,7 +924,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         <span>{t.explorer.loadingFolders}</span>
                       </div>
                     ) : driveSubfolders.length === 0 ? (
-                      <p className="rounded-lg bg-black/[0.02] px-3 py-4 text-center text-[11px] leading-relaxed text-[var(--text-muted)] dark:bg-white/[0.03]">
+                      <p className="rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-sheets)] px-3 py-4 text-center text-[11px] leading-relaxed text-[var(--text-muted)]">
                         {isAtVirtualRoot
                           ? t.explorer.emptyRootFoldersHint
                           : t.explorer.emptySubfoldersHint}
@@ -938,7 +940,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           return (
                             <div
                               key={folder.id}
-                              className="flex min-h-[46px] items-center justify-between gap-1.5 rounded-xl border border-[var(--divider)] bg-[var(--surface-library)]/70 px-2.5 py-1.5"
+                              className="flex min-h-[46px] items-center justify-between gap-1.5 rounded-lg border border-[var(--divider)] bg-[var(--surface-library)]/70 px-2.5 py-1.5"
                             >
                               <button
                                 type="button"
@@ -994,7 +996,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         onClick={() =>
                           void handleSelectCloudProject(currentDriveCrumb)
                         }
-                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-white shadow-sm hover:opacity-90 disabled:opacity-60"
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white shadow-sm hover:opacity-90 disabled:opacity-60"
                       >
                         <Check className="h-4 w-4 shrink-0" />
                         <span className="truncate">
@@ -1029,12 +1031,12 @@ export const DriveProjectExplorerModal: React.FC = () => {
                   </div>
 
                   {!driveStatus.connected ? (
-                    <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
+                    <p className="rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-editor)] px-3.5 py-5 text-center text-xs text-[var(--text-muted)]">
                       {t.explorer.connectToViewScrivHint}
                     </p>
                   ) : availableDriveProjects.length === 0 &&
                     !isLoadingDriveProjects ? (
-                    <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
+                    <p className="rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-editor)] px-3.5 py-5 text-center text-xs text-[var(--text-muted)]">
                       {t.explorer.noAutoScrivFoundHint}
                     </p>
                   ) : (
@@ -1051,10 +1053,10 @@ export const DriveProjectExplorerModal: React.FC = () => {
                             type="button"
                             disabled={openingId !== null}
                             onClick={() => void handleSelectCloudProject(proj)}
-                            className={`flex min-h-[52px] w-full items-center justify-between rounded-xl border p-3 text-left transition-all ${
+                            className={`flex min-h-[52px] w-full items-center justify-between rounded-lg border p-3 text-left transition-all ${
                               isCurrent
                                 ? 'border-[var(--accent)] bg-[var(--selection-bg)]'
-                                : 'border-[var(--divider)] bg-[var(--surface-editor)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                                : 'border-[var(--divider)] bg-[var(--surface-editor)] hover:bg-[var(--binder-hover)]'
                             }`}
                           >
                             <span className="min-w-0 flex-1 pr-2">
@@ -1093,18 +1095,18 @@ export const DriveProjectExplorerModal: React.FC = () => {
                ============================================================== */}
             <section
               data-testid="launcher-card-dropbox"
-              className={`flex flex-col justify-between rounded-2xl border p-5 transition-all ${
+              className={`flex flex-col justify-between rounded-lg border p-4 transition-colors ${
                 storageKind === 'dropbox' &&
                 (dropboxStatus.connected || dropboxMapping)
-                  ? 'border-[#0061FF]/60 bg-[var(--surface-library)] shadow-sm'
-                  : 'border-[var(--divider)] bg-[var(--surface-library)]/70'
+                  ? 'border-[var(--accent)]/60 bg-[var(--surface-sheets)]'
+                  : 'border-[var(--divider)] bg-[var(--surface-sheets)]'
               }`}
             >
               <div className="space-y-4">
                 {/* Card Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white shadow-sm ring-1 ring-black/5 dark:bg-white/10">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)]">
                       <DropboxLogoIcon className="h-6 w-6" />
                     </span>
                     <div>
@@ -1117,14 +1119,14 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     </div>
                   </div>
                   {storageKind === 'dropbox' && dropboxStatus.connected && (
-                    <span className="shrink-0 rounded-full bg-[#0061FF]/15 px-2.5 py-0.5 text-[10px] font-semibold text-[#0061FF]">
+                    <span className="shrink-0 rounded-full bg-[var(--selection-bg)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
                       {t.explorer.dropboxActiveBadge}
                     </span>
                   )}
                 </div>
 
                 {/* One-Click PKCE Dropbox Sign-In & Account Status */}
-                <div className="space-y-2.5 rounded-xl border border-[var(--divider)] bg-[var(--surface-editor)] p-3.5">
+                <div className="space-y-2.5 rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)] p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
@@ -1147,7 +1149,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           setShowDropboxFolderPicker(false);
                           disconnectDropbox();
                         }}
-                        className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-black/[0.05] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/[0.09] dark:bg-white/[0.08]"
+                        className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         <span>{t.common.logout}</span>
@@ -1159,7 +1161,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     type="button"
                     disabled={isOAuthPending}
                     onClick={() => void handleOneClickDropboxSignIn()}
-                    className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-xl bg-[#0061FF] px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
+                    className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white">
                       <DropboxLogoIcon className="h-3.5 w-3.5" />
@@ -1176,7 +1178,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       type="button"
                       data-testid="open-dropbox-folder-picker-btn"
                       onClick={() => void handleToggleDropboxFolderPicker()}
-                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0061FF]/10 px-4 text-xs font-semibold text-[#0061FF] ring-1 ring-[#0061FF]/30 transition-opacity hover:opacity-90"
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--selection-bg)] px-4 text-xs font-semibold text-[var(--accent)] ring-1 ring-[var(--accent)]/30 transition-opacity hover:opacity-90"
                     >
                       <FolderOpen className="h-4 w-4 shrink-0" />
                       <span>
@@ -1197,7 +1199,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           openDropboxKeySetupForm();
                         }
                       }}
-                      className="flex min-h-[32px] w-full items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+                      className="flex min-h-[32px] w-full items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
                     >
                       <KeyRound className="h-3 w-3" />
                       <span>
@@ -1211,7 +1213,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                   {showDropboxKeySetup && (
                     <form
                       onSubmit={(e) => void handleSaveDropboxKeyAndLogin(e)}
-                      className="space-y-2 rounded-xl border border-[var(--divider)] bg-[var(--surface-library)] p-3"
+                      className="space-y-2 rounded-lg border border-[var(--divider)] bg-[var(--surface-library)] p-3"
                     >
                       <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
                         {t.explorer.dropboxAppKeyGuide}
@@ -1222,19 +1224,19 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         onChange={(e) => setDropboxAppKeyDraft(e.target.value)}
                         placeholder={t.explorer.dropboxAppKeyPlaceholder}
                         aria-label={t.explorer.dropboxAppKeyAria}
-                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 font-mono text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[#0061FF]"
+                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
                       />
                       <div className="flex gap-2 pt-0.5">
                         <button
                           type="submit"
-                          className="flex min-h-[40px] flex-1 items-center justify-center rounded-lg bg-[#0061FF] px-3 text-xs font-semibold text-white hover:opacity-90"
+                          className="flex min-h-[40px] flex-1 items-center justify-center rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white hover:opacity-90"
                         >
                           {t.explorer.saveAndOpenLoginButton}
                         </button>
                         <button
                           type="button"
                           onClick={() => setShowDropboxKeySetup(false)}
-                          className="flex min-h-[40px] items-center justify-center rounded-lg bg-black/[0.05] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.08]"
+                          className="flex min-h-[40px] items-center justify-center rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--binder-hover)]"
                         >
                           {t.common.cancel}
                         </button>
@@ -1246,7 +1248,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleCancelOAuthPending}
-                      className="flex min-h-[34px] w-full items-center justify-center rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+                      className="flex min-h-[34px] w-full items-center justify-center rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
                     >
                       {t.explorer.cancelOAuthPendingButton}
                     </button>
@@ -1257,10 +1259,10 @@ export const DriveProjectExplorerModal: React.FC = () => {
                 {dropboxStatus.connected && showDropboxFolderPicker && (
                   <div
                     data-testid="dropbox-folder-picker-panel"
-                    className="space-y-2.5 rounded-xl border border-[#0061FF]/40 bg-[var(--surface-editor)] p-3"
+                    className="space-y-2.5 rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)] p-3"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-[#0061FF]">
+                      <span className="text-[11px] font-semibold text-[var(--accent)]">
                         {t.explorer.dropboxRoot}
                       </span>
 
@@ -1270,7 +1272,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                             type="button"
                             onClick={() => void handleStepUpDropboxFolder()}
                             aria-label={t.explorer.stepUpAria}
-                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-black/[0.04] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.06]"
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--binder-hover)]"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                             <span>{t.explorer.stepUpLabel}</span>
@@ -1281,7 +1283,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           onClick={() =>
                             setShowNewDropboxFolderForm((prev) => !prev)
                           }
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-black/[0.04] px-2 text-[11px] font-medium text-[#0061FF] hover:bg-black/[0.08] dark:bg-white/[0.06]"
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] px-2 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--binder-hover)]"
                         >
                           <FolderPlus className="h-3.5 w-3.5" />
                           <span>{t.common.newFolder}</span>
@@ -1290,7 +1292,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     </div>
 
                     {/* Breadcrumb Trail */}
-                    <div className="flex flex-wrap items-center gap-1 rounded-lg bg-black/[0.025] px-2.5 py-1.5 text-[11px] dark:bg-white/[0.03]">
+                    <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-sheets)] px-2.5 py-1.5 text-[11px]">
                       {dropboxBreadcrumbs.map((crumb, idx) => (
                         <React.Fragment key={`${crumb.path || 'root'}-${idx}`}>
                           {idx > 0 && (
@@ -1307,7 +1309,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                             className={`max-w-[140px] truncate rounded px-1 py-0.5 text-left font-medium ${
                               idx === dropboxBreadcrumbs.length - 1
                                 ? 'font-bold text-[var(--text-primary)]'
-                                : 'text-[var(--text-muted)] hover:text-[#0061FF]'
+                                : 'text-[var(--text-muted)] hover:text-[var(--accent)]'
                             }`}
                           >
                             {formatDropboxCrumbName(crumb)}
@@ -1330,7 +1332,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           }
                           placeholder={t.explorer.newFolderPlaceholder}
                           aria-label={t.explorer.newCloudFolderAria}
-                          className="select-text min-h-[38px] min-w-0 flex-1 rounded-lg bg-[var(--surface-library)] px-2.5 text-xs text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[#0061FF]"
+                          className="select-text min-h-[38px] min-w-0 flex-1 rounded-lg bg-[var(--surface-library)] px-2.5 text-xs text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
                         />
                         <button
                           type="submit"
@@ -1338,7 +1340,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                             isCreatingDropboxFolder ||
                             !newDropboxFolderName.trim()
                           }
-                          className="min-h-[38px] shrink-0 rounded-lg bg-[#0061FF] px-3 text-xs font-semibold text-white disabled:opacity-50"
+                          className="min-h-[38px] shrink-0 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white disabled:opacity-50"
                         >
                           {isCreatingDropboxFolder
                             ? t.explorer.creatingFolder
@@ -1350,11 +1352,11 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     {/* Folder List */}
                     {isLoadingDropboxSubfolders ? (
                       <div className="flex items-center justify-center gap-2 py-6 text-xs text-[var(--text-muted)]">
-                        <RefreshCw className="h-4 w-4 animate-spin text-[#0061FF]" />
+                        <RefreshCw className="h-4 w-4 animate-spin text-[var(--accent)]" />
                         <span>{t.explorer.loadingFolders}</span>
                       </div>
                     ) : dropboxSubfolders.length === 0 ? (
-                      <p className="rounded-lg bg-black/[0.02] px-3 py-4 text-center text-[11px] leading-relaxed text-[var(--text-muted)] dark:bg-white/[0.03]">
+                      <p className="rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-sheets)] px-3 py-4 text-center text-[11px] leading-relaxed text-[var(--text-muted)]">
                         {isAtDropboxRoot
                           ? t.explorer.emptyRootFoldersHint
                           : t.explorer.emptySubfoldersHint}
@@ -1375,7 +1377,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                           return (
                             <div
                               key={folder.path_lower || folderPath}
-                              className="flex min-h-[46px] items-center justify-between gap-1.5 rounded-xl border border-[var(--divider)] bg-[var(--surface-library)]/70 px-2.5 py-1.5"
+                              className="flex min-h-[46px] items-center justify-between gap-1.5 rounded-lg border border-[var(--divider)] bg-[var(--surface-library)]/70 px-2.5 py-1.5"
                             >
                               <button
                                 type="button"
@@ -1388,7 +1390,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                                 <Folder
                                   className={`h-4 w-4 shrink-0 ${
                                     isScrivNamed
-                                      ? 'text-[#0061FF]'
+                                      ? 'text-[var(--accent)]'
                                       : 'text-[var(--text-muted)]'
                                   }`}
                                 />
@@ -1408,7 +1410,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                                     name: folder.name,
                                   })
                                 }
-                                className="flex min-h-[36px] shrink-0 items-center justify-center rounded-lg bg-[#0061FF]/10 px-2.5 text-[11px] font-semibold text-[#0061FF] hover:opacity-90 disabled:opacity-50"
+                                className="flex min-h-[36px] shrink-0 items-center justify-center rounded-lg bg-[var(--selection-bg)] px-2.5 text-[11px] font-semibold text-[var(--accent)] hover:opacity-90 disabled:opacity-50"
                               >
                                 {isOpening ? (
                                   <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -1433,7 +1435,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                             name: currentDropboxCrumb.name,
                           })
                         }
-                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0061FF] px-3 text-xs font-semibold text-white shadow-sm hover:opacity-90 disabled:opacity-60"
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white shadow-sm hover:opacity-90 disabled:opacity-60"
                       >
                         <Check className="h-4 w-4 shrink-0" />
                         <span className="truncate">
@@ -1458,7 +1460,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         !dropboxStatus.connected || isLoadingDropboxProjects
                       }
                       onClick={() => void refreshDropboxProjectList()}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs text-[#0061FF] hover:bg-[#0061FF]/10 disabled:opacity-40"
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2 text-xs text-[var(--accent)] hover:bg-[var(--selection-bg)] disabled:opacity-40"
                     >
                       <RefreshCw
                         className={`h-3.5 w-3.5 ${
@@ -1470,12 +1472,12 @@ export const DriveProjectExplorerModal: React.FC = () => {
                   </div>
 
                   {!dropboxStatus.connected ? (
-                    <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
+                    <p className="rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-editor)] px-3.5 py-5 text-center text-xs text-[var(--text-muted)]">
                       {t.explorer.connectDropboxToViewScrivHint}
                     </p>
                   ) : availableDropboxProjects.length === 0 &&
                     !isLoadingDropboxProjects ? (
-                    <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
+                    <p className="rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-editor)] px-3.5 py-5 text-center text-xs text-[var(--text-muted)]">
                       {t.explorer.noAutoDropboxScrivFoundHint}
                     </p>
                   ) : (
@@ -1499,29 +1501,29 @@ export const DriveProjectExplorerModal: React.FC = () => {
                                 name: proj.name,
                               })
                             }
-                            className={`flex min-h-[52px] w-full items-center justify-between rounded-xl border p-3 text-left transition-all ${
+                            className={`flex min-h-[52px] w-full items-center justify-between rounded-lg border p-3 text-left transition-all ${
                               isCurrent
-                                ? 'border-[#0061FF] bg-[#0061FF]/10'
-                                : 'border-[var(--divider)] bg-[var(--surface-editor)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                                ? 'border-[var(--accent)] bg-[var(--selection-bg)]'
+                                : 'border-[var(--divider)] bg-[var(--surface-editor)] hover:bg-[var(--binder-hover)]'
                             }`}
                           >
                             <span className="min-w-0 flex-1 pr-2">
                               <span className="block truncate text-xs font-semibold text-[var(--text-primary)]">
                                 {proj.name}
                               </span>
-                              <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--text-muted)]">
+                              <span className="mt-0.5 block truncate text-[10px] text-[var(--text-muted)]">
                                 {proj.pathDisplay}
                               </span>
                             </span>
                             {isOpening ? (
-                              <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-[#0061FF]" />
+                              <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
                             ) : isCurrent ? (
-                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#0061FF] px-2 py-0.5 text-[10px] font-medium text-white">
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[10px] font-medium text-white">
                                 <Check className="h-3 w-3" />
                                 {t.common.opened}
                               </span>
                             ) : (
-                              <span className="shrink-0 text-xs font-semibold text-[#0061FF]">
+                              <span className="shrink-0 text-xs font-semibold text-[var(--accent)]">
                                 {t.common.open}
                               </span>
                             )}
@@ -1539,17 +1541,17 @@ export const DriveProjectExplorerModal: React.FC = () => {
                ============================================================== */}
             <section
               data-testid="launcher-card-local"
-              className={`flex flex-col justify-between rounded-2xl border p-5 transition-all ${
+              className={`flex flex-col justify-between rounded-lg border p-4 transition-colors ${
                 storageKind === 'local'
-                  ? 'border-[var(--accent)]/60 bg-[var(--surface-library)] shadow-sm'
-                  : 'border-[var(--divider)] bg-[var(--surface-library)]/70'
+                  ? 'border-[var(--accent)]/60 bg-[var(--surface-sheets)]'
+                  : 'border-[var(--divider)] bg-[var(--surface-sheets)]'
               }`}
             >
               <div className="space-y-4">
                 {/* Card Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--selection-bg)] text-[var(--accent)] shadow-sm">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)] text-[var(--accent)]">
                       <Smartphone className="h-6 w-6" />
                     </span>
                     <div>
@@ -1569,10 +1571,10 @@ export const DriveProjectExplorerModal: React.FC = () => {
                 </div>
 
                 {/* Direct Folder Picker Action */}
-                <div className="space-y-2.5 rounded-xl border border-[var(--divider)] bg-[var(--surface-editor)] p-3.5">
+                <div className="space-y-2.5 rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)] p-3.5">
                   <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
                     {t.explorer.localPickerGuidePrefix}
-                    <code className="rounded bg-black/[0.06] px-1 py-0.5 font-mono text-[10px] dark:bg-white/10">
+                    <code className="rounded border border-[var(--divider-subtle)] bg-[var(--surface-muted)] px-1 py-0.5 text-[10px]">
                       .scriv
                     </code>
                     {t.explorer.localPickerGuideMiddle}
@@ -1584,7 +1586,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                     type="button"
                     disabled={isPickingLocal}
                     onClick={() => void handlePickLocalFolder()}
-                    className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--selection-bg)] px-4 text-xs font-semibold text-[var(--accent)] ring-1 ring-[var(--accent)]/30 transition-opacity hover:opacity-90 disabled:opacity-60"
+                    className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--selection-bg)] px-4 text-xs font-semibold text-[var(--accent)] ring-1 ring-[var(--accent)]/30 transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
                     <FolderOpen className="h-4 w-4 shrink-0" />
                     <span>
@@ -1609,7 +1611,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                   </div>
 
                   {recentLocalProjects.length === 0 ? (
-                    <p className="rounded-xl bg-black/[0.025] px-3.5 py-5 text-center text-xs text-[var(--text-muted)] dark:bg-white/[0.03]">
+                    <p className="rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-editor)] px-3.5 py-5 text-center text-xs text-[var(--text-muted)]">
                       {t.explorer.emptyRecentLocalHint}
                     </p>
                   ) : (
@@ -1623,10 +1625,10 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         return (
                           <div
                             key={recent.path}
-                            className={`flex min-h-[54px] items-center justify-between gap-1 rounded-xl border p-2.5 transition-all ${
+                            className={`flex min-h-[54px] items-center justify-between gap-1 rounded-lg border p-2.5 transition-all ${
                               isCurrent
                                 ? 'border-[var(--accent)] bg-[var(--selection-bg)]'
-                                : 'border-[var(--divider)] bg-[var(--surface-editor)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                                : 'border-[var(--divider)] bg-[var(--surface-editor)] hover:bg-[var(--binder-hover)]'
                             }`}
                           >
                             <button
@@ -1642,7 +1644,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                                   <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                                   <span className="truncate">{recent.name}</span>
                                 </span>
-                                <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--text-muted)]">
+                                <span className="mt-0.5 block truncate text-[10px] text-[var(--text-muted)]">
                                   {formatReadableLocalPath(
                                     recent.path,
                                     t.explorer.internalStoragePrefix
@@ -1690,9 +1692,9 @@ export const DriveProjectExplorerModal: React.FC = () => {
           {(driveMapping ||
             dropboxMapping ||
             (storageKind === 'local' && localProjectRoot)) && (
-            <div className="rounded-xl border border-[var(--divider)] bg-black/[0.02] p-3.5 text-[11px] text-[var(--text-secondary)] dark:bg-white/[0.03]">
+            <div className="rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] p-3.5 text-[11px] text-[var(--text-secondary)]">
               <div className="mb-1 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
                 <span>
                   {storageKind === 'local'
                     ? t.explorer.activeLocalAdapterLabel
@@ -1701,7 +1703,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                       : t.explorer.activeDriveAdapterLabel}
                 </span>
               </div>
-              <div className="space-y-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+              <div className="space-y-0.5 text-[10px] text-[var(--text-muted)]">
                 {storageKind === 'local' && localProjectRoot ? (
                   <p className="truncate">
                     {t.explorer.localPathLabel(
@@ -1734,7 +1736,7 @@ export const DriveProjectExplorerModal: React.FC = () => {
                   </>
                 ) : null}
                 {lastBackupScrivxName && (
-                  <p className="truncate text-emerald-600 dark:text-emerald-400">
+                  <p className="truncate text-[var(--accent)]">
                     {t.explorer.latestAutoBackupLabel(lastBackupScrivxName)}
                   </p>
                 )}

@@ -12,8 +12,8 @@
   --safe-area-right: env(safe-area-inset-right, 0px);
 
   /* Core Step 3 Editor Theme & Typography CSS Variables */
-  --editor-bg: #fbfbf9;
-  --editor-text: #1d1e20;
+  --editor-bg: #ffffff;
+  --editor-text: #202020;
   --editor-accent: #6dbbca;
   --editor-font-family:
     'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
@@ -24,15 +24,21 @@
   --text-indent: 0em;
   --editor-padding-x: 48px;
 
-  /* 3-Pane Workspace Chrome Tokens */
-  --surface-library: #f2f2ef;
-  --surface-sheets: #f7f7f5;
-  --surface-editor: #fbfbf9;
-  --text-primary: #1d1e20;
-  --text-secondary: #5b5e65;
-  --text-muted: #92969f;
-  --divider: rgba(0, 0, 0, 0.06);
-  --selection-bg: rgba(109, 187, 202, 0.12);
+  /* 3-Pane Workspace Chrome Tokens (Zero-Chroma Folio Grays + Mint Accent) */
+  --surface-library: #f3f3f3;
+  --surface-sheets: #f8f8f8;
+  --surface-editor: #ffffff;
+  --surface-muted: #efefef;
+  --linen-active: #e9f3f5;
+  --text-primary: #202020;
+  --text-secondary: #565656;
+  --text-muted: #7a7a7a;
+  --divider: #e0e0e0;
+  --divider-subtle: #ececec;
+  --binder-active: rgba(0, 0, 0, 0.065);
+  --binder-hover: rgba(0, 0, 0, 0.04);
+  --shadow-inset-binder: inset -1px 0 0 #dcdcdc;
+  --selection-bg: rgba(109, 187, 202, 0.13);
   --accent: #6dbbca;
 }
 
@@ -44,9 +50,25 @@ body,
   width: 100%;
   height: var(--app-height, 100dvh);
   overflow: hidden;
+  font-family:
+    'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont,
+    'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', sans-serif;
   background-color: var(--surface-editor);
   color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
+}
+
+code,
+pre,
+kbd,
+samp {
+  font-family: inherit;
+}
+
+.shadow-binder {
+  box-shadow: var(--shadow-inset-binder);
 }
 
 input,
@@ -113,7 +135,7 @@ select optgroup {
 
 .scriv-prose-editor .cm-placeholder {
   color: var(--text-muted);
-  opacity: 0.55;
+  opacity: 0.52;
   font-style: normal;
   text-indent: 0;
 }
@@ -149,10 +171,10 @@ select optgroup {
   text-decoration-thickness: 1.5px;
 }
 
-/* Minimal unobtrusive scrollbars matching Ulysses aesthetic */
+/* Minimal unobtrusive scrollbars matching iA Writer / Folio aesthetic */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(128, 128, 128, 0.22) transparent;
+  scrollbar-color: rgba(128, 128, 128, 0.2) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -165,6 +187,6 @@ select optgroup {
 }
 
 *::-webkit-scrollbar-thumb {
-  background-color: rgba(128, 128, 128, 0.22);
+  background-color: rgba(128, 128, 128, 0.2);
   border-radius: 9999px;
 }

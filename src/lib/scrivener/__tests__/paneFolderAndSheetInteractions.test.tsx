@@ -323,4 +323,90 @@ describe('Pane 1 & Pane 2 folder/sheet interactions (inline rename, drag reorder
     });
     container.remove();
   });
+
+  it('Pane 2 renders a single [+] button that opens a dropdown menu for New Text or New Folder', async () => {
+    const draft = useScrivStore.getState().binder[0];
+    const firstSubfolder = draft.children.find((c) => c.type === 'Folder')!;
+    useScrivStore.setState({ selectedFolderId: firstSubfolder.uuid });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(<SheetListPane />);
+    });
+
+    const initialCount =
+      useScrivStore
+        .getState()
+        .binder[0].children.find((c) => c.uuid === firstSubfolder.uuid)
+        ?.children.length ?? 0;
+
+    // Dropdown menu is closed initially
+    expect(
+      container.querySelector('[data-testid="sheet-list-add-menu"]')
+    ).toBeNull();
+
+    const plusBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="sheet-list-add-menu-btn"]'
+    );
+    expect(plusBtn).not.toBeNull();
+
+    // Open [+] dropdown context menu -> shows [새 텍스트] and [새 폴더]
+    await act(async () => {
+      plusBtn!.click();
+    });
+
+    expect(
+      container.querySelector('button[aria-label="현재 폴더 관리 메뉴"]')
+    ).toBeNull();
+
+    const menu = container.querySelector('[data-testid="sheet-list-add-menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.textContent).toContain('새 텍스트');
+    expect(menu?.textContent).toContain('새 폴더');
+    expect(menu?.textContent).toContain('폴더 이름 수정');
+    expect(menu?.textContent).toContain('다른 폴더로 이동');
+    expect(menu?.textContent).toContain('휴지통으로 이동');
+
+    // Click [새 텍스트] -> creates a new sheet and closes dropdown
+    const addTextItem = container.querySelector<HTMLButtonElement>(
+      '[data-testid="sheet-list-add-text-item"]'
+    );
+    await act(async () => {
+      addTextItem!.click();
+    });
+
+    expect(
+      container.querySelector('[data-testid="sheet-list-add-menu"]')
+    ).toBeNull();
+    const countAfterSheet =
+      useScrivStore
+        .getState()
+        .binder[0].children.find((c) => c.uuid === firstSubfolder.uuid)
+        ?.children.length ?? 0;
+    expect(countAfterSheet).toBe(initialCount + 1);
+
+    // Reopen [+] menu and click [새 폴더] -> opens New Subfolder modal
+    await act(async () => {
+      plusBtn!.click();
+    });
+    const addFolderItem = container.querySelector<HTMLButtonElement>(
+      '[data-testid="sheet-list-add-folder-item"]'
+    );
+    await act(async () => {
+      addFolderItem!.click();
+    });
+
+    expect(
+      container.querySelector('[data-testid="sheet-list-add-menu"]')
+    ).toBeNull();
+    expect(container.textContent).toContain('새 하위 폴더 추가');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

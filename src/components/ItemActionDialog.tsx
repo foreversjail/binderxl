@@ -17,6 +17,7 @@ import {
   canMoveItemToFolder,
   isSystemRootFolder,
   listValidDestinationFolders,
+  normalizeBinderTitle,
 } from '../utils/treeUtils';
 
 interface ActionMenuProps {
@@ -44,7 +45,7 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
   onOpenInSplitView,
   onDelete,
 }) => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
 
   useEffect(() => {
     if (!item) return;
@@ -58,6 +59,8 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
   if (!item) return null;
 
   const isMovable = !isSystemRootFolder(item.type);
+  const displayTitle =
+    normalizeBinderTitle(item.title, item.type, locale) || t.common.untitled;
 
   return (
     <div
@@ -66,22 +69,22 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
         paddingLeft: 'var(--safe-area-left)',
         paddingRight: 'var(--safe-area-right)',
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 backdrop-blur-[1px] sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[2px] sm:items-center"
       onClick={onClose}
     >
       <div
         style={{
           paddingBottom: 'max(0.75rem, calc(var(--safe-area-bottom) + 0.5rem))',
         }}
-        className="w-full max-w-sm rounded-t-2xl bg-[var(--surface-editor)] p-3 shadow-2xl sm:rounded-2xl sm:!pb-3"
+        className="w-full max-w-sm rounded-t-xl border border-[var(--divider)] bg-[var(--surface-editor)] p-2.5 shadow-2xl sm:rounded-xl sm:!pb-2.5"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-3 py-2">
+        <div className="flex items-center justify-between px-2.5 py-2">
           <div className="min-w-0 pr-2">
-            <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
-              {item.title || t.common.untitled}
+            <p className="truncate text-[14.5px] font-semibold text-[var(--text-primary)]">
+              {displayTitle}
             </p>
-            <p className="text-xs text-[var(--text-muted)]">
+            <p className="text-[11px] text-[var(--text-muted)]">
               {item.type === 'Text'
                 ? t.itemAction.textSheet
                 : t.itemAction.folder}
@@ -91,9 +94,9 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
             type="button"
             onClick={onClose}
             aria-label={t.common.close}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.6} />
           </button>
         </div>
 
@@ -109,9 +112,9 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
                 onClose();
                 onRestoreToDraft(target);
               }}
-              className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-[var(--accent)] transition-colors hover:bg-[var(--selection-bg)] active:opacity-85"
+              className="flex min-h-[42px] w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--selection-bg)] active:opacity-85"
             >
-              <RotateCcw className="h-4 w-4" />
+              <RotateCcw className="h-4 w-4" strokeWidth={1.6} />
               <span>{t.itemAction.restoreToDraft}</span>
             </button>
           )}
@@ -128,9 +131,12 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
                   onClose();
                   onOpenInSplitView(target);
                 }}
-                className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-black/5 active:bg-black/10 dark:hover:bg-white/5"
+                className="flex min-h-[42px] w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--binder-hover)] active:bg-[var(--binder-active)]"
               >
-                <Columns2 className="h-4 w-4 text-[var(--accent)]" />
+                <Columns2
+                  className="h-4 w-4 text-[var(--accent)]"
+                  strokeWidth={1.6}
+                />
                 <span>{t.itemAction.openInSplitView}</span>
               </button>
             )}
@@ -142,9 +148,12 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
               onClose();
               onRequestRename(target);
             }}
-            className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-black/5 active:bg-black/10 dark:hover:bg-white/5"
+            className="flex min-h-[42px] w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--binder-hover)] active:bg-[var(--binder-active)]"
           >
-            <Pencil className="h-4 w-4 text-[var(--text-secondary)]" />
+            <Pencil
+              className="h-4 w-4 text-[var(--text-secondary)]"
+              strokeWidth={1.6}
+            />
             <span>{t.itemAction.rename}</span>
           </button>
 
@@ -157,9 +166,12 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
                 onClose();
                 onRequestMoveToFolder(target);
               }}
-              className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-[var(--text-primary)] transition-colors hover:bg-black/5 active:bg-black/10 dark:hover:bg-white/5"
+              className="flex min-h-[42px] w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--binder-hover)] active:bg-[var(--binder-active)]"
             >
-              <FolderInput className="h-4 w-4 text-[var(--text-secondary)]" />
+              <FolderInput
+                className="h-4 w-4 text-[var(--text-secondary)]"
+                strokeWidth={1.6}
+              />
               <span>
                 {inTrash
                   ? t.itemAction.restoreToFolder
@@ -177,9 +189,9 @@ export const ItemActionSheet: React.FC<ActionMenuProps> = ({
                   onDelete(item);
                   onClose();
                 }}
-                className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-rose-600 transition-colors hover:bg-rose-500/10 active:bg-rose-500/15 dark:text-rose-400"
+                className="flex min-h-[42px] w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] text-rose-600 transition-colors hover:bg-rose-500/10 active:bg-rose-500/15 dark:text-rose-400"
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="h-4 w-4" strokeWidth={1.6} />
                 <span>
                   {inTrash
                     ? t.itemAction.deletePermanent
@@ -209,7 +221,7 @@ export const MoveToFolderDialog: React.FC<MoveToFolderDialogProps> = ({
   onClose,
   onSelectDestination,
 }) => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
 
   useEffect(() => {
     if (!item) return;
@@ -229,20 +241,39 @@ export const MoveToFolderDialog: React.FC<MoveToFolderDialogProps> = ({
     if (!hasOpenProject && isSystemRootFolder(folder.type)) {
       return t.library.emptySystemFolderTitle(folder.type, folder.title);
     }
-    return folder.title || t.common.untitled;
+    return (
+      normalizeBinderTitle(folder.title, folder.type, locale) ||
+      t.common.untitled
+    );
   };
 
   const renderFolderIcon = (folder: BinderItem) => {
     if (folder.type === 'DraftFolder') {
-      return <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent)]" />;
+      return (
+        <BookOpen
+          className="h-4 w-4 shrink-0 text-[var(--accent)]"
+          strokeWidth={1.6}
+        />
+      );
     }
     if (folder.type === 'ResearchFolder') {
       return (
-        <Archive className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+        <Archive
+          className="h-4 w-4 shrink-0 text-[var(--text-secondary)]"
+          strokeWidth={1.6}
+        />
       );
     }
-    return <Folder className="h-4 w-4 shrink-0 text-[var(--accent)]/85" />;
+    return (
+      <Folder
+        className="h-4 w-4 shrink-0 text-[var(--accent)]/85"
+        strokeWidth={1.6}
+      />
+    );
   };
+
+  const targetDisplayTitle =
+    normalizeBinderTitle(item.title, item.type, locale) || t.common.untitled;
 
   return (
     <div
@@ -253,35 +284,35 @@ export const MoveToFolderDialog: React.FC<MoveToFolderDialogProps> = ({
         paddingLeft: 'max(1rem, var(--safe-area-left))',
         paddingRight: 'max(1rem, var(--safe-area-right))',
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[78vh] w-full max-w-sm flex-col rounded-2xl bg-[var(--surface-editor)] p-4 shadow-2xl"
+        className="flex max-h-[78vh] w-full max-w-sm flex-col rounded-xl border border-[var(--divider)] bg-[var(--surface-editor)] p-4 shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-2 px-1 pb-2">
+        <div className="flex items-start justify-between gap-2 px-1 pb-2.5">
           <div className="min-w-0">
-            <h3 className="text-base font-semibold text-[var(--text-primary)]">
+            <h3 className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
               {t.itemAction.moveModalTitle}
             </h3>
             <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
-              {t.itemAction.moveModalSubtitle(item.title || t.common.untitled)}
+              {t.itemAction.moveModalSubtitle(targetDisplayTitle)}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={t.common.close}
-            className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            className="flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.6} />
           </button>
         </div>
 
         <div className="my-1 h-px bg-[var(--divider)]" />
 
-        <div className="flex-1 space-y-1 overflow-y-auto py-1.5">
+        <div className="flex-1 space-y-0.5 overflow-y-auto py-1.5">
           {canMoveToRoot && (
             <button
               type="button"
@@ -290,9 +321,12 @@ export const MoveToFolderDialog: React.FC<MoveToFolderDialogProps> = ({
                 onSelectDestination(null);
                 onClose();
               }}
-              className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+              className="flex min-h-[40px] w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-left text-[13.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--binder-hover)]"
             >
-              <FolderTree className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+              <FolderTree
+                className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                strokeWidth={1.6}
+              />
               <span className="truncate">{t.itemAction.moveToBinderRoot}</span>
             </button>
           )}
@@ -313,9 +347,9 @@ export const MoveToFolderDialog: React.FC<MoveToFolderDialogProps> = ({
                   onSelectDestination(folder.uuid);
                   onClose();
                 }}
-                className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl pr-3 text-left text-sm transition-colors ${
+                className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-md pr-3 text-left text-[13.5px] transition-colors ${
                   isCurrentParent
-                    ? 'cursor-not-allowed bg-black/[0.02] text-[var(--text-muted)] opacity-60 dark:bg-white/[0.03]'
+                    ? 'cursor-not-allowed bg-[var(--surface-muted)] text-[var(--text-muted)] opacity-70'
                     : 'text-[var(--text-primary)] hover:bg-[var(--selection-bg)] active:opacity-85'
                 }`}
               >
@@ -324,7 +358,7 @@ export const MoveToFolderDialog: React.FC<MoveToFolderDialogProps> = ({
                   <span className="truncate">{formatFolderTitle(folder)}</span>
                 </span>
                 {isCurrentParent && (
-                  <span className="shrink-0 rounded-md bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)] dark:bg-white/[0.07]">
+                  <span className="shrink-0 rounded border border-[var(--divider)] bg-[var(--surface-editor)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                     {t.itemAction.currentFolderBadge}
                   </span>
                 )}
@@ -337,7 +371,7 @@ export const MoveToFolderDialog: React.FC<MoveToFolderDialogProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] rounded-xl px-4 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            className="min-h-[36px] rounded-md border border-[var(--divider)] bg-[var(--surface-muted)] px-3.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
           >
             {t.common.cancel}
           </button>
@@ -402,15 +436,15 @@ export const TextPromptDialog: React.FC<TextPromptDialogProps> = ({
         paddingLeft: 'max(1rem, var(--safe-area-left))',
         paddingRight: 'max(1rem, var(--safe-area-right))',
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-2xl bg-[var(--surface-editor)] p-5 shadow-2xl"
+        className="w-full max-w-sm rounded-xl border border-[var(--divider)] bg-[var(--surface-editor)] p-5 shadow-2xl"
       >
-        <h3 className="mb-3 text-base font-semibold text-[var(--text-primary)]">
+        <h3 className="mb-3 text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
           {title}
         </h3>
         <input
@@ -419,20 +453,20 @@ export const TextPromptDialog: React.FC<TextPromptDialogProps> = ({
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder={resolvedPlaceholder}
-          className="w-full rounded-xl bg-black/[0.04] px-3.5 py-3 text-sm text-[var(--text-primary)] outline-none ring-1 ring-transparent transition focus:ring-[var(--accent)] dark:bg-white/[0.06]"
+          className="w-full rounded-md border border-[var(--divider)] bg-[var(--surface-sheets)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/35"
         />
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[68px] rounded-xl px-4 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            className="min-h-[36px] min-w-[64px] rounded-md border border-[var(--divider)] bg-[var(--surface-muted)] px-3.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
           >
             {t.common.cancel}
           </button>
           <button
             type="submit"
             disabled={!value.trim()}
-            className="min-h-[44px] min-w-[68px] rounded-xl bg-[var(--accent)] px-4 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+            className="min-h-[36px] min-w-[64px] rounded-md bg-[var(--accent)] px-3.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {resolvedConfirmLabel}
           </button>

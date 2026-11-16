@@ -130,6 +130,9 @@ export const App: React.FC = () => {
       disabled: !isMobile || anyModalOpen,
     });
 
+  const showDesktopBinder = desktopLayout === 'three-pane';
+  const showDesktopSheets = desktopLayout !== 'editor-only';
+
   return (
     <div
       data-testid="app-safe-area-shell"
@@ -173,33 +176,33 @@ export const App: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* Desktop Ulysses 3-Pane Sliding Layout */
+        /* Desktop Ulysses + Scrivener 3-Pane Sliding Studio */
         <div className="flex h-full w-full overflow-hidden">
           <div
             className={`h-full shrink-0 overflow-hidden transition-all duration-300 ease-out ${
-              desktopLayout === 'three-pane'
-                ? 'w-[252px] opacity-100 lg:w-[272px]'
+              showDesktopBinder
+                ? 'w-[244px] opacity-100 lg:w-[258px]'
                 : 'pointer-events-none w-0 opacity-0'
             }`}
           >
-            <div className="h-full w-[252px] lg:w-[272px]">
+            <div className="h-full w-[244px] lg:w-[258px]">
               <LibraryPane />
             </div>
           </div>
 
           <div
-            className={`h-full shrink-0 overflow-hidden border-l border-[var(--divider)] transition-all duration-300 ease-out ${
-              desktopLayout !== 'editor-only'
-                ? 'w-[296px] opacity-100 lg:w-[324px]'
-                : 'pointer-events-none w-0 border-l-0 opacity-0'
+            className={`h-full shrink-0 overflow-hidden border-r border-[var(--divider)] transition-all duration-300 ease-out ${
+              showDesktopSheets
+                ? 'w-[300px] opacity-100 lg:w-[324px]'
+                : 'pointer-events-none w-0 border-r-0 opacity-0'
             }`}
           >
-            <div className="h-full w-[296px] lg:w-[324px]">
+            <div className="h-full w-[300px] lg:w-[324px]">
               <SheetListPane />
             </div>
           </div>
 
-          <div className="h-full min-w-0 flex-1 border-l border-[var(--divider)]">
+          <div className="h-full min-w-0 flex-1">
             <EditorPane />
           </div>
         </div>

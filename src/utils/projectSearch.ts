@@ -1,5 +1,5 @@
 import { BinderItem, BinderItemType, DocumentData } from '../types/scrivener';
-import { isSystemRootFolder } from './treeUtils';
+import { isSystemRootFolder, normalizeBinderTitle } from './treeUtils';
 
 export type SearchMatchField = 'title' | 'content' | 'synopsis' | 'notes';
 
@@ -88,7 +88,7 @@ function extractContextSnippet(
 }
 
 /**
- * Searches across the entire Scrivener project (`title`, `content`, `synopsis`, `notes`)
+ * Searches across the entire project (`title`, `content`, `synopsis`, `notes`)
  * in Binder hierarchy order.
  */
 export function searchProjectDocuments(params: {
@@ -116,18 +116,20 @@ export function searchProjectDocuments(params: {
         continue;
       }
 
+      const displayTitle = normalizeBinderTitle(item.title, item.type);
+
       // Skip matching system root containers themselves as standalone search hits, just walk their children
       if (!isSystemRootFolder(item.type)) {
         const doc = params.documents[item.uuid];
         const fieldSources: Array<{ field: SearchMatchField; text: string }> =
           item.type === 'Text'
             ? [
-                { field: 'title', text: item.title },
+                { field: 'title', text: displayTitle },
                 { field: 'content', text: doc?.content ?? '' },
                 { field: 'synopsis', text: doc?.synopsis ?? '' },
                 { field: 'notes', text: doc?.notes ?? '' },
               ]
-            : [{ field: 'title', text: item.title }];
+            : [{ field: 'title', text: displayTitle }];
 
         const matchedFields: SearchMatchField[] = [];
         let totalMatches = 0;
@@ -163,7 +165,7 @@ export function searchProjectDocuments(params: {
           results.push({
             uuid: item.uuid,
             itemType: item.type,
-            title: item.title,
+            title: displayTitle,
             parentFolderUuid,
             folderTrail: trailTitles,
             inTrash: itemInTrash,
@@ -182,7 +184,7 @@ export function searchProjectDocuments(params: {
       if (item.children.length > 0) {
         walk(
           item.children,
-          [...trailTitles, item.title],
+          [...trailTitles, displayTitle],
           item.uuid,
           itemInTrash
         );

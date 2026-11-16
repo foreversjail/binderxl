@@ -68,14 +68,15 @@ export const QuickReferenceCard: React.FC<QuickReferenceCardProps> = ({
     <aside
       aria-label={t.quickRef.cardAria}
       style={{
-        backgroundColor: 'color-mix(in srgb, var(--surface-sheets) 82%, transparent)',
+        backgroundColor:
+          'color-mix(in srgb, var(--surface-editor) 95%, transparent)',
       }}
-      className="absolute right-3 top-14 z-30 flex max-h-[calc(100%-4.5rem)] w-[calc(100%-1.5rem)] max-w-sm flex-col overflow-hidden rounded-2xl border border-[var(--divider)] shadow-2xl backdrop-blur-xl sm:right-6"
+      className="absolute right-3 top-12 z-30 flex max-h-[calc(100%-4.5rem)] w-[calc(100%-1.5rem)] max-w-sm flex-col overflow-hidden rounded-xl border border-[var(--divider)] shadow-xl backdrop-blur-xl sm:right-6"
     >
       {/* Card Header + Mode Tabs */}
       <div className="flex items-center justify-between border-b border-[var(--divider)] px-4 py-2.5">
         <div className="min-w-0 pr-2">
-          <h3 className="truncate text-xs font-semibold text-[var(--text-primary)]">
+          <h3 className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
             {sheet.title || t.common.untitledSheet}
           </h3>
           <p className="text-[10px] text-[var(--text-muted)]">
@@ -84,44 +85,44 @@ export const QuickReferenceCard: React.FC<QuickReferenceCardProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <div className="flex items-center rounded-xl bg-black/[0.04] p-0.5 dark:bg-white/[0.06]">
+          <div className="flex items-center rounded-md border border-[var(--divider)] bg-[var(--surface-muted)] p-0.5">
             <button
               type="button"
               onClick={() => setViewMode('split')}
               title={t.quickRef.splitTitle}
-              className={`flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-colors ${
+              className={`flex min-h-[26px] items-center gap-1 rounded px-2 text-[11px] font-medium transition-colors ${
                 viewMode === 'split'
-                  ? 'bg-[var(--editor-bg)] text-[var(--accent)] shadow-sm'
+                  ? 'bg-[var(--surface-editor)] text-[var(--accent)] shadow-sm'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Columns2 className="h-3 w-3 rotate-90" />
+              <Columns2 className="h-3 w-3 rotate-90" strokeWidth={1.6} />
               <span>{t.quickRef.splitLabel}</span>
             </button>
             <button
               type="button"
               onClick={() => setViewMode('synopsis')}
               title={t.quickRef.synopsisOnlyTitle}
-              className={`flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-colors ${
+              className={`flex min-h-[26px] items-center gap-1 rounded px-2 text-[11px] font-medium transition-colors ${
                 viewMode === 'synopsis'
-                  ? 'bg-[var(--editor-bg)] text-[var(--accent)] shadow-sm'
+                  ? 'bg-[var(--surface-editor)] text-[var(--accent)] shadow-sm'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <FileText className="h-3 w-3" />
+              <FileText className="h-3 w-3" strokeWidth={1.6} />
               <span>{t.quickRef.synopsisLabel}</span>
             </button>
             <button
               type="button"
               onClick={() => setViewMode('notes')}
               title={t.quickRef.notesOnlyTitle}
-              className={`flex min-h-[32px] items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-colors ${
+              className={`flex min-h-[26px] items-center gap-1 rounded px-2 text-[11px] font-medium transition-colors ${
                 viewMode === 'notes'
-                  ? 'bg-[var(--editor-bg)] text-[var(--accent)] shadow-sm'
+                  ? 'bg-[var(--surface-editor)] text-[var(--accent)] shadow-sm'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <StickyNote className="h-3 w-3" />
+              <StickyNote className="h-3 w-3" strokeWidth={1.6} />
               <span>{t.quickRef.notesLabel}</span>
             </button>
           </div>
@@ -130,9 +131,9 @@ export const QuickReferenceCard: React.FC<QuickReferenceCardProps> = ({
             type="button"
             onClick={onClose}
             aria-label={t.quickRef.closeCardAria}
-            className="-mr-1.5 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-muted)] transition-colors hover:bg-black/5 hover:text-[var(--text-primary)] dark:hover:bg-white/5"
+            className="-mr-1.5 flex min-h-[34px] min-w-[34px] items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.6} />
           </button>
         </div>
       </div>
@@ -142,10 +143,10 @@ export const QuickReferenceCard: React.FC<QuickReferenceCardProps> = ({
         {(viewMode === 'split' || viewMode === 'synopsis') && (
           <div>
             <div className="mb-1.5 flex items-center justify-between">
-              <label className="text-[11px] font-semibold tracking-wide text-[var(--text-secondary)]">
+              <label className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-secondary)]">
                 {t.quickRef.synopsisHeader}
               </label>
-              <span className="text-[10px] tabular-nums text-[var(--text-muted)]">
+              <span className="text-[10.5px] tabular-nums text-[var(--text-muted)]">
                 {t.common.formatCharCount(
                   doc.synopsis.replace(/[\r\n]+/g, '').length
                 )}
@@ -155,11 +156,15 @@ export const QuickReferenceCard: React.FC<QuickReferenceCardProps> = ({
               rows={viewMode === 'synopsis' ? 8 : 3}
               value={doc.synopsis}
               onBeforeInput={(e) =>
-                handleSmartTextareaBeforeInput(e, doc.synopsis, onUpdateSynopsis)
+                handleSmartTextareaBeforeInput(
+                  e,
+                  doc.synopsis,
+                  onUpdateSynopsis
+                )
               }
               onChange={(e) => onUpdateSynopsis(e.target.value)}
               placeholder={t.quickRef.synopsisPlaceholder}
-              className="select-text w-full resize-none rounded-xl bg-[var(--editor-bg)]/85 p-3 text-xs leading-relaxed text-[var(--editor-text)] outline-none ring-1 ring-[var(--divider)] transition focus:ring-[var(--accent)]"
+              className="select-text w-full resize-none rounded-md border border-[var(--divider)] bg-[var(--surface-sheets)] p-2.5 text-xs leading-relaxed text-[var(--editor-text)] outline-none transition focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/35"
             />
           </div>
         )}
@@ -167,10 +172,10 @@ export const QuickReferenceCard: React.FC<QuickReferenceCardProps> = ({
         {(viewMode === 'split' || viewMode === 'notes') && (
           <div>
             <div className="mb-1.5 flex items-center justify-between">
-              <label className="text-[11px] font-semibold tracking-wide text-[var(--text-secondary)]">
+              <label className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-secondary)]">
                 {t.quickRef.notesHeader}
               </label>
-              <span className="text-[10px] tabular-nums text-[var(--text-muted)]">
+              <span className="text-[10.5px] tabular-nums text-[var(--text-muted)]">
                 {t.common.formatCharCount(
                   doc.notes.replace(/[\r\n]+/g, '').length
                 )}
@@ -184,7 +189,7 @@ export const QuickReferenceCard: React.FC<QuickReferenceCardProps> = ({
               }
               onChange={(e) => onUpdateNotes(e.target.value)}
               placeholder={t.quickRef.notesPlaceholder}
-              className="select-text w-full resize-none rounded-xl bg-[var(--editor-bg)]/85 p-3 text-xs leading-relaxed text-[var(--editor-text)] outline-none ring-1 ring-[var(--divider)] transition focus:ring-[var(--accent)]"
+              className="select-text w-full resize-none rounded-md border border-[var(--divider)] bg-[var(--surface-sheets)] p-2.5 text-xs leading-relaxed text-[var(--editor-text)] outline-none transition focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/35"
             />
           </div>
         )}

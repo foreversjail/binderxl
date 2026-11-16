@@ -5,6 +5,41 @@ import {
   saveCustomFontToDb,
   StoredCustomFontRecord,
 } from './db';
+import { generateCsprngToken } from './security/credentialVault';
+
+/** Maximum permitted custom font file size (30 MiB) to prevent WebView/IndexedDB OOM DoS. */
+export const MAX_CUSTOM_FONT_FILE_BYTES = 30 * 1024 * 1024;
+
+/**
+ * Validates that a binary buffer begins with a known TrueType / OpenType / TrueType Collection sfnt signature:
+ * - `0x00 0x01 0x00 0x00` (TrueType)
+ * - `0x4F 0x54 0x54 0x4F` (`OTTO` — OpenType CFF)
+ * - `0x74 0x72 0x75 0x65` (`true` — Apple TrueType)
+ * - `0x74 0x79 0x70 0x31` (`typ1` — PostScript Type 1 sfnt)
+ * - `0x74 0x74 0x63 0x66` (`ttcf` — TrueType Collection)
+ */
+export function isValidFontMagicBytes(buffer: ArrayBuffer): boolean {
+  if (!buffer || buffer.byteLength < 4) {
+    return false;
+  }
+  const b = new Uint8Array(buffer, 0, 4);
+  if (b[0] === 0x00 && b[1] === 0x01 && b[2] === 0x00 && b[3] === 0x00) {
+    return true;
+  }
+  if (b[0] === 0x4f && b[1] === 0x54 && b[2] === 0x54 && b[3] === 0x4f) {
+    return true;
+  }
+  if (b[0] === 0x74 && b[1] === 0x72 && b[2] === 0x75 && b[3] === 0x65) {
+    return true;
+  }
+  if (b[0] === 0x74 && b[1] === 0x79 && b[2] === 0x70 && b[3] === 0x31) {
+    return true;
+  }
+  if (b[0] === 0x74 && b[1] === 0x74 && b[2] === 0x63 && b[3] === 0x66) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * 7 Built-in Korean Writing Fonts (Default set shown when UI language is Korean)
@@ -183,8 +218,8 @@ export async function registerCustomFontFace(
 }
 
 /**
- * Imports a user-selected .ttf or .otf file, registers it immediately via FontFace API,
- * and saves its binary ArrayBuffer permanently in IndexedDB (`custom_fonts` store).
+ * Imports a user-selected .ttf or .otf file after verifying extension, 30 MiB size cap,
+ * and TrueType/OpenType sfnt magic bytes, registers it via FontFace API, and saves it in IndexedDB.
  */
 export async function importCustomFontFile(file: File): Promise<CustomFontMeta> {
   const extMatch = file.name.match(/\.(ttf|otf)$/i);
@@ -192,25 +227,43 @@ export async function importCustomFontFile(file: File): Promise<CustomFontMeta> 
     throw new Error('지원하지 않는 파일 형식입니다. (.ttf 또는 .otf 파일만 가능)');
   }
 
-  const rawDisplayName = file.name.replace(/\.(ttf|otf)$/i, '').trim();
+  if (typeof file.size === 'number' && file.size > MAX_CUSTOM_FONT_FILE_BYTES) {
+    throw new Error(
+      `폰트 파일 크기가 허용 한도(최대 30MB)를 초과했습니다. (${Math.round(
+        file.size / (1024 * 1024)
+      )}MB)`
+    );
+  }
+
+  const buffer = await readFileAsArrayBuffer(file);
+  if (buffer.byteLength > MAX_CUSTOM_FONT_FILE_BYTES) {
+    throw new Error('폰트 파일 크기가 허용 한도(최대 30MB)를 초과했습니다.');
+  }
+  if (!isValidFontMagicBytes(buffer)) {
+    throw new Error(
+      '유효하지 않거나 손상된 폰트 파일입니다. 정상적인 TrueType(.ttf) 또는 OpenType(.otf) 파일인지 확인해 주세요.'
+    );
+  }
+
+  const rawDisplayName = file.name
+    .replace(/\.(ttf|otf)$/i, '')
+    .replace(/[\r\n\0"\\]/g, '')
+    .trim()
+    .slice(0, 80);
   const displayName = rawDisplayName || '사용자 커스텀 폰트';
-  const uniqueSuffix = `${Date.now().toString(36)}_${Math.random()
-    .toString(36)
-    .slice(2, 7)}`;
+  const uniqueSuffix = `${Date.now().toString(36)}_${generateCsprngToken(6)}`;
   const id = `custom-font-${uniqueSuffix}`;
   const cssFamilyName = `ScrivCustomFont_${uniqueSuffix}`;
 
-  const buffer = await readFileAsArrayBuffer(file);
   await registerCustomFontFace(id, cssFamilyName, buffer);
 
   const record: StoredCustomFontRecord = {
     id,
     name: displayName,
     cssFamily: cssFamilyName,
-    fileName: file.name,
+    fileName: file.name.slice(0, 120),
     mimeType:
-      file.type ||
-      (extMatch[1].toLowerCase() === 'otf' ? 'font/otf' : 'font/ttf'),
+      extMatch[1].toLowerCase() === 'otf' ? 'font/otf' : 'font/ttf',
     addedAt: new Date().toISOString(),
     data: buffer,
   };
@@ -232,6 +285,13 @@ export async function hydrateCustomFontsOnBoot(): Promise<CustomFontMeta[]> {
 
   for (const record of stored) {
     try {
+      if (
+        !record.data ||
+        record.data.byteLength > MAX_CUSTOM_FONT_FILE_BYTES ||
+        !isValidFontMagicBytes(record.data)
+      ) {
+        continue;
+      }
       await registerCustomFontFace(record.id, record.cssFamily, record.data);
       metas.push({
         id: record.id,

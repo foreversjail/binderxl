@@ -13,6 +13,7 @@ dist-ssr
 src-tauri/target
 src-tauri/gen/schemas
 
-# Environment
-.env.local
-.env.*.local
+# Environment (never commit .env files; only .env.example is tracked)
+.env
+.env.*
+!.env.example

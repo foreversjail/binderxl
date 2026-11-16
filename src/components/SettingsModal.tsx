@@ -79,7 +79,7 @@ const HexColorField: React.FC<HexColorFieldProps> = ({
         {label}
       </span>
       <div className="flex items-center gap-2">
-        <label className="relative flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xl border border-[var(--divider)] bg-black/[0.03] dark:bg-white/[0.05]">
+        <label className="relative flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)]">
           <span
             className="h-6 w-6 rounded-lg border border-black/15 shadow-sm dark:border-white/20"
             style={{ backgroundColor: normalizeHexColor(value, '#000000') }}
@@ -99,7 +99,7 @@ const HexColorField: React.FC<HexColorFieldProps> = ({
           onChange={(e) => handleTextChange(e.target.value)}
           onBlur={() => setDraft(normalizeHexColor(draft, value))}
           aria-label={t.settings.hexInputAria(label)}
-          className="select-text min-h-[44px] w-24 rounded-xl bg-black/[0.04] px-3 font-mono text-xs uppercase text-[var(--text-primary)] outline-none ring-1 ring-transparent focus:ring-[var(--accent)] dark:bg-white/[0.06]"
+          className="select-text min-h-[44px] w-24 rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] px-3 text-xs uppercase text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
         />
       </div>
     </div>
@@ -128,7 +128,7 @@ const SliderField: React.FC<SliderFieldProps> = ({
   <div className="space-y-1.5">
     <div className="flex items-center justify-between text-xs">
       <span className="font-medium text-[var(--text-primary)]">{label}</span>
-      <span className="font-mono tabular-nums text-[var(--accent)]">
+      <span className="tabular-nums text-[var(--accent)]">
         {displayValue}
       </span>
     </div>
@@ -166,7 +166,7 @@ const ToggleSwitchRow: React.FC<ToggleSwitchRowProps> = ({
     role="switch"
     aria-checked={checked}
     onClick={onToggle}
-    className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border border-[var(--divider)] bg-black/[0.02] px-3.5 py-2.5 text-left transition-colors hover:bg-black/[0.04] dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
+    className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--binder-hover)]"
   >
     <span className="flex min-w-0 items-center gap-3">
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--selection-bg)] text-[var(--accent)]">
@@ -183,7 +183,7 @@ const ToggleSwitchRow: React.FC<ToggleSwitchRowProps> = ({
     </span>
     <span
       className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-        checked ? 'bg-[var(--accent)]' : 'bg-black/15 dark:bg-white/20'
+        checked ? 'bg-[var(--accent)]' : 'bg-[var(--divider)]'
       }`}
     >
       <span
@@ -249,10 +249,10 @@ const LanguageSettingsSection: React.FC<LanguageSettingsSectionProps> = ({
           return (
             <label
               key={opt.id}
-              className={`flex min-h-[50px] cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-all ${
+              className={`flex min-h-[50px] cursor-pointer items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 transition-all ${
                 selected
                   ? 'border-[var(--accent)] bg-[var(--selection-bg)]'
-                  : 'border-[var(--divider)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                  : 'border-[var(--divider)] bg-[var(--surface-sheets)] hover:bg-[var(--binder-hover)]'
               }`}
             >
               <span className="flex items-center gap-3">
@@ -333,7 +333,7 @@ const AutoSaveSettingsSection: React.FC<AutoSaveSettingsSectionProps> = ({
       />
 
       <div
-        className={`space-y-2.5 rounded-xl border border-[var(--divider)] bg-black/[0.02] p-3.5 transition-opacity dark:bg-white/[0.03] ${
+        className={`space-y-2.5 rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] p-3.5 transition-opacity ${
           autoSaveEnabled ? 'opacity-100' : 'opacity-50'
         }`}
       >
@@ -380,7 +380,7 @@ const AutoSaveSettingsSection: React.FC<AutoSaveSettingsSectionProps> = ({
                   e.currentTarget.blur();
                 }
               }}
-              className="select-text min-h-[40px] w-24 rounded-xl bg-[var(--surface-editor)] px-3 text-right font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)] disabled:cursor-not-allowed"
+              className="select-text min-h-[40px] w-24 rounded-lg bg-[var(--surface-editor)] px-3 text-right text-xs font-semibold tabular-nums text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)] disabled:cursor-not-allowed"
             />
             <span className="text-xs font-medium text-[var(--text-secondary)]">
               {t.settings.autoSave.intervalUnitSuffix}
@@ -400,7 +400,7 @@ const AutoSaveSettingsSection: React.FC<AutoSaveSettingsSectionProps> = ({
                 className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
                   isSelected
                     ? 'bg-[var(--accent)] text-white'
-                    : 'bg-black/[0.04] text-[var(--text-secondary)] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.12]'
+                    : 'border border-[var(--divider)] bg-[var(--surface-editor)] text-[var(--text-secondary)] hover:bg-[var(--binder-hover)]'
                 }`}
               >
                 {sec === DEFAULT_AUTO_SAVE_INTERVAL_SEC
@@ -509,11 +509,11 @@ export const SettingsModal: React.FC = () => {
   const isDarkTheme = isDarkHexColor(activeConfig.backgroundColor);
   const dropdownBgHex = normalizeHexColor(
     activeConfig.backgroundColor,
-    isDarkTheme ? '#181A1F' : '#FBFBF9'
+    isDarkTheme ? '#1B1C1F' : '#FFFFFF'
   );
   const dropdownTextHex = normalizeHexColor(
     activeConfig.textColor,
-    isDarkTheme ? '#E2E8F0' : '#1D1E20'
+    isDarkTheme ? '#E2E4E9' : '#202020'
   );
   const dropdownSelectStyle: React.CSSProperties = {
     backgroundColor: dropdownBgHex,
@@ -685,7 +685,7 @@ export const SettingsModal: React.FC = () => {
         paddingLeft: 'var(--safe-area-left)',
         paddingRight: 'var(--safe-area-right)',
       }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[2px] sm:items-center sm:p-4"
       onClick={() => setSettingsOpen(false)}
     >
       <div
@@ -695,13 +695,13 @@ export const SettingsModal: React.FC = () => {
         style={{
           paddingBottom: 'var(--safe-area-bottom)',
         }}
-        className="flex max-h-[calc(var(--app-height,100dvh)-1rem)] w-full max-w-xl flex-col rounded-t-2xl bg-[var(--surface-editor)] shadow-2xl sm:max-h-[90vh] sm:rounded-2xl sm:!pb-0"
+        className="flex max-h-[calc(var(--app-height,100dvh)-1rem)] w-full max-w-xl flex-col overflow-hidden rounded-t-xl border border-[var(--divider)] bg-[var(--surface-editor)] text-[var(--text-primary)] shadow-2xl sm:max-h-[90vh] sm:rounded-lg sm:!pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header with Quick Language Selector */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] bg-[var(--surface-sheets)] px-5 py-3.5">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            <h2 className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
               {t.settings.title}
             </h2>
             <p className="truncate text-xs text-[var(--text-muted)]">
@@ -711,7 +711,10 @@ export const SettingsModal: React.FC = () => {
 
           <div className="flex shrink-0 items-center gap-1.5">
             <div className="relative flex items-center">
-              <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--accent)]" />
+              <Globe
+                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--accent)]"
+                strokeWidth={1.6}
+              />
               <select
                 data-testid="header-language-select"
                 aria-label={t.settings.language.selectAria}
@@ -722,7 +725,7 @@ export const SettingsModal: React.FC = () => {
                     language: e.target.value as LanguagePreference,
                   })
                 }
-                className="min-h-[38px] cursor-pointer appearance-none rounded-xl border border-[var(--divider)] bg-[var(--surface-sheets)] pl-7 pr-6 text-[11px] font-medium text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--accent)]"
+                className="min-h-[36px] cursor-pointer appearance-none rounded-md border border-[var(--divider)] bg-[var(--surface-editor)] pl-7 pr-6 text-[11px] font-medium text-[var(--text-primary)] outline-none transition-colors focus:border-[var(--accent)]"
               >
                 <option value="ko" style={dropdownOptionStyle}>
                   한국어
@@ -731,51 +734,56 @@ export const SettingsModal: React.FC = () => {
                   English
                 </option>
               </select>
-              <ChevronDown className="pointer-events-none absolute right-2 h-3 w-3 text-[var(--text-muted)]" />
+              <ChevronDown
+                className="pointer-events-none absolute right-2 h-3 w-3 text-[var(--text-muted)]"
+                strokeWidth={1.6}
+              />
             </div>
 
             <button
               type="button"
               onClick={() => setSettingsOpen(false)}
               aria-label={t.settings.closeAria}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+              className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" strokeWidth={1.6} />
             </button>
           </div>
         </div>
 
-        {/* 3 Clean Ulysses-Style Tabs (Step 6 Section 1) */}
-        <div
-          role="tablist"
-          aria-label={t.settings.categoryTablistAria}
-          className="grid shrink-0 grid-cols-3 gap-1.5 border-b border-[var(--divider)] px-4 py-2.5"
-        >
-          {(
-            [
-              { id: 'theme', label: t.settings.tabs.theme },
-              { id: 'writing', label: t.settings.tabs.writing },
-              { id: 'sync', label: t.settings.tabs.sync },
-            ] as const
-          ).map((tab) => {
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[44px] rounded-xl px-2 text-xs font-medium transition-colors ${
-                  selected
-                    ? 'bg-[var(--selection-bg)] font-semibold text-[var(--accent)]'
-                    : 'text-[var(--text-secondary)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+        {/* 3 Segmented Folio-Style Tabs */}
+        <div className="shrink-0 border-b border-[var(--divider)] bg-[var(--surface-sheets)] px-5 py-2.5">
+          <div
+            role="tablist"
+            aria-label={t.settings.categoryTablistAria}
+            className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--divider)] bg-[var(--surface-muted)] p-1"
+          >
+            {(
+              [
+                { id: 'theme', label: t.settings.tabs.theme },
+                { id: 'writing', label: t.settings.tabs.writing },
+                { id: 'sync', label: t.settings.tabs.sync },
+              ] as const
+            ).map((tab) => {
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[36px] rounded-md px-2 text-xs font-medium transition-colors ${
+                    selected
+                      ? 'bg-[var(--surface-editor)] font-semibold text-[var(--accent)] shadow-sm ring-1 ring-[var(--divider-subtle)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Scrollable Tab Body */}
@@ -822,7 +830,7 @@ export const SettingsModal: React.FC = () => {
                         applyPreset(e.target.value);
                       }
                     }}
-                    className="min-h-[44px] w-full appearance-none rounded-xl border border-[var(--divider)] bg-[var(--surface-sheets)] pl-3.5 pr-9 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    className="min-h-[44px] w-full appearance-none rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] pl-3.5 pr-9 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   >
                     {activePresetId === null && (
                       <option
@@ -887,12 +895,12 @@ export const SettingsModal: React.FC = () => {
                     onChange={(e) => setNewPresetName(e.target.value)}
                     placeholder={t.settings.theme.newPresetPlaceholder}
                     aria-label={t.settings.theme.newPresetAria}
-                    className="select-text min-h-[44px] flex-1 rounded-xl bg-black/[0.04] px-3.5 text-xs text-[var(--text-primary)] outline-none ring-1 ring-transparent focus:ring-[var(--accent)] dark:bg-white/[0.06]"
+                    className="select-text min-h-[44px] flex-1 rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] px-3.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
                   <div className="flex gap-2">
                     <button
                       type="submit"
-                      className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 sm:flex-initial"
+                      className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 sm:flex-initial"
                     >
                       <BookmarkPlus className="h-3.5 w-3.5" />
                       <span>{t.settings.theme.saveAsNewPresetButton}</span>
@@ -901,7 +909,7 @@ export const SettingsModal: React.FC = () => {
                       type="button"
                       disabled={!isCustomPresetSelected}
                       onClick={handleDeleteCurrentPreset}
-                      className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-xs font-medium text-rose-600 transition-opacity hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-40 dark:text-rose-400 sm:flex-initial"
+                      className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 text-xs font-medium text-rose-600 transition-opacity hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-40 dark:text-rose-400 sm:flex-initial"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>{t.settings.theme.deleteCurrentPresetButton}</span>
@@ -970,10 +978,10 @@ export const SettingsModal: React.FC = () => {
                         data-font-id={font.id}
                         onClick={() => updateConfig({ fontId: font.id })}
                         style={{ fontFamily: font.cssFamily }}
-                        className={`flex min-h-[44px] items-center justify-between rounded-xl px-3.5 text-left text-xs transition-all ${
+                        className={`flex min-h-[44px] items-center justify-between rounded-lg px-3.5 text-left text-xs transition-all ${
                           selected
                             ? 'bg-[var(--accent)] font-semibold text-white'
-                            : 'bg-black/[0.04] text-[var(--text-primary)] hover:bg-black/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]'
+                            : 'border border-[var(--divider)] bg-[var(--surface-sheets)] text-[var(--text-primary)] hover:bg-[var(--binder-hover)]'
                         }`}
                       >
                         <span className="truncate">{displayFontName}</span>
@@ -998,10 +1006,10 @@ export const SettingsModal: React.FC = () => {
                             style={{
                               fontFamily: `"${cFont.cssFamily}", sans-serif`,
                             }}
-                            className={`flex min-h-[44px] flex-1 items-center justify-between rounded-xl px-3.5 text-left text-xs transition-all ${
+                            className={`flex min-h-[44px] flex-1 items-center justify-between rounded-lg px-3.5 text-left text-xs transition-all ${
                               selected
                                 ? 'bg-[var(--accent)] font-semibold text-white'
-                                : 'bg-black/[0.04] text-[var(--text-primary)] hover:bg-black/[0.08] dark:bg-white/[0.06]'
+                                : 'border border-[var(--divider)] bg-[var(--surface-sheets)] text-[var(--text-primary)] hover:bg-[var(--binder-hover)]'
                             }`}
                           >
                             <span className="truncate">
@@ -1017,7 +1025,7 @@ export const SettingsModal: React.FC = () => {
                               cFont.name
                             )}
                             onClick={() => void deleteCustomFont(cFont.id)}
-                            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-rose-500 hover:bg-rose-500/10"
+                            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-rose-500 hover:bg-rose-500/10"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -1037,7 +1045,7 @@ export const SettingsModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => fontFileInputRef.current?.click()}
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--accent)]/50 bg-[var(--selection-bg)]/40 px-4 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--selection-bg)]"
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--accent)]/50 bg-[var(--selection-bg)]/40 px-4 text-xs font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--selection-bg)]"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   <span>{t.settings.theme.importCustomFontButton}</span>
@@ -1129,7 +1137,7 @@ export const SettingsModal: React.FC = () => {
                       paddingLeft: `${Math.min(Math.round(activeConfig.editorPaddingX * 0.5), 48)}px`,
                       paddingRight: `${Math.min(Math.round(activeConfig.editorPaddingX * 0.5), 48)}px`,
                     }}
-                    className="rounded-xl border border-[var(--divider)] py-4 transition-all"
+                    className="rounded-lg border border-[var(--divider)] py-4 transition-all"
                   >
                     <p
                       style={{
@@ -1232,10 +1240,10 @@ export const SettingsModal: React.FC = () => {
                     return (
                       <label
                         key={opt.id}
-                        className={`flex min-h-[52px] cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-all ${
+                        className={`flex min-h-[52px] cursor-pointer items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 transition-all ${
                           selected
                             ? 'border-[var(--accent)] bg-[var(--selection-bg)]'
-                            : 'border-[var(--divider)] hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                            : 'border-[var(--divider)] bg-[var(--surface-sheets)] hover:bg-[var(--binder-hover)]'
                         }`}
                       >
                         <span className="flex items-center gap-3">
@@ -1273,10 +1281,10 @@ export const SettingsModal: React.FC = () => {
           {activeTab === 'sync' && (
             <div className="space-y-5">
               {/* 1) Connected Google Account Info + Logout / Account Switch */}
-              <section className="space-y-3 rounded-xl border border-[var(--divider)] bg-black/[0.02] p-4 dark:bg-white/[0.03]">
+              <section className="space-y-3 rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--selection-bg)] text-[var(--accent)]">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--selection-bg)] text-[var(--accent)]">
                       <GoogleDriveLogoIcon className="h-4 w-4" />
                     </span>
                     <div className="min-w-0">
@@ -1308,7 +1316,7 @@ export const SettingsModal: React.FC = () => {
                     type="button"
                     disabled={isOAuthPending}
                     onClick={() => void handleOneClickGoogleAccount()}
-                    className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--surface-editor)] px-3 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--divider)] transition-colors hover:bg-black/[0.03] disabled:opacity-60"
+                    className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[var(--surface-editor)] px-3 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--divider)] transition-colors hover:bg-[var(--binder-hover)] disabled:opacity-60"
                   >
                     <GoogleDriveLogoIcon className="h-3.5 w-3.5 shrink-0" />
                     <span>
@@ -1325,7 +1333,7 @@ export const SettingsModal: React.FC = () => {
                         disconnectGoogleDrive();
                         showTemporarySyncNotice(t.settings.sync.loggedOutNotice);
                       }}
-                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-500/10 px-3 text-xs font-medium text-rose-600 ring-1 ring-rose-500/20 transition-colors hover:bg-rose-500/15 dark:text-rose-400"
+                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-rose-500/10 px-3 text-xs font-medium text-rose-600 ring-1 ring-rose-500/20 transition-colors hover:bg-rose-500/15 dark:text-rose-400"
                     >
                       <LogOut className="h-3.5 w-3.5" />
                       <span>{t.common.logout}</span>
@@ -1337,7 +1345,7 @@ export const SettingsModal: React.FC = () => {
                 <div className="space-y-3 border-t border-[var(--divider)] pt-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0061FF]/10 text-[#0061FF]">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)] text-[var(--accent)]">
                         <DropboxLogoIcon className="h-4 w-4" />
                       </span>
                       <div className="min-w-0">
@@ -1367,7 +1375,7 @@ export const SettingsModal: React.FC = () => {
                       type="button"
                       disabled={isOAuthPending}
                       onClick={() => void handleOneClickDropboxAccount()}
-                      className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--surface-editor)] px-3 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--divider)] transition-colors hover:bg-black/[0.03] disabled:opacity-60"
+                      className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[var(--surface-editor)] px-3 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--divider)] transition-colors hover:bg-[var(--binder-hover)] disabled:opacity-60"
                     >
                       <DropboxLogoIcon className="h-3.5 w-3.5 shrink-0" />
                       <span>
@@ -1386,7 +1394,7 @@ export const SettingsModal: React.FC = () => {
                             t.settings.sync.dropboxLoggedOutNotice
                           );
                         }}
-                        className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-500/10 px-3 text-xs font-medium text-rose-600 ring-1 ring-rose-500/20 transition-colors hover:bg-rose-500/15 dark:text-rose-400"
+                        className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-rose-500/10 px-3 text-xs font-medium text-rose-600 ring-1 ring-rose-500/20 transition-colors hover:bg-rose-500/15 dark:text-rose-400"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         <span>{t.common.logout}</span>
@@ -1401,7 +1409,7 @@ export const SettingsModal: React.FC = () => {
                     setSettingsOpen(false);
                     setProjectExplorerOpen(true);
                   }}
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--selection-bg)] px-4 text-xs font-semibold text-[var(--accent)] transition-opacity hover:opacity-90"
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--selection-bg)] px-4 text-xs font-semibold text-[var(--accent)] transition-opacity hover:opacity-90"
                 >
                   <FolderSearch className="h-4 w-4" />
                   <span>{t.settings.sync.openExplorerSwitchButton}</span>
@@ -1409,9 +1417,9 @@ export const SettingsModal: React.FC = () => {
               </section>
 
               {/* 2) Local Device .scriv Storage Section (Step 7 Section 4) */}
-              <section className="space-y-2.5 rounded-xl border border-[var(--divider)] bg-black/[0.02] p-4 dark:bg-white/[0.03]">
+              <section className="space-y-2.5 rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] p-4">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--selection-bg)] text-[var(--accent)]">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--selection-bg)] text-[var(--accent)]">
                     <Smartphone className="h-4 w-4" />
                   </span>
                   <div className="min-w-0">
@@ -1428,13 +1436,13 @@ export const SettingsModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handlePickLocalFolderFromSettings()}
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--surface-editor)] px-4 text-xs font-semibold text-[var(--accent)] ring-1 ring-[var(--divider)] transition-colors hover:bg-black/[0.03]"
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[var(--surface-editor)] px-4 text-xs font-semibold text-[var(--accent)] ring-1 ring-[var(--divider)] transition-colors hover:bg-[var(--binder-hover)]"
                 >
                   <FolderOpen className="h-4 w-4" />
                   <span>{t.settings.sync.openLocalFolderButton}</span>
                 </button>
                 {localPickerError && (
-                  <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-[11px] font-medium leading-relaxed text-rose-600 dark:text-rose-400">
+                  <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-[11px] font-medium leading-relaxed text-rose-600 dark:text-rose-400">
                     {localPickerError}
                   </p>
                 )}
@@ -1456,7 +1464,7 @@ export const SettingsModal: React.FC = () => {
                     type="button"
                     disabled={isSyncingManual}
                     onClick={() => void handleManualSyncNow()}
-                    className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                    className="flex min-h-[46px] items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${
@@ -1473,15 +1481,15 @@ export const SettingsModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void handleClearOfflineCache()}
-                    className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-[var(--divider)] bg-black/[0.03] px-4 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.06] dark:bg-white/[0.05]"
+                    className="flex min-h-[46px] items-center justify-center gap-2 rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] px-4 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--binder-hover)]"
                   >
-                    <DatabaseZap className="h-3.5 w-3.5 text-amber-500" />
+                    <DatabaseZap className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
                     <span>{t.settings.sync.clearOfflineCacheButton}</span>
                   </button>
                 </div>
 
                 {syncActionNotice && (
-                  <p className="rounded-xl bg-[var(--selection-bg)] px-3.5 py-2.5 text-[11px] font-medium leading-relaxed text-[var(--accent)]">
+                  <p className="rounded-lg bg-[var(--selection-bg)] px-3.5 py-2.5 text-[11px] font-medium leading-relaxed text-[var(--accent)]">
                     {syncActionNotice}
                   </p>
                 )}
@@ -1489,12 +1497,12 @@ export const SettingsModal: React.FC = () => {
 
               <div className="h-px bg-[var(--divider)]" />
 
-              {/* Collapsible Raw Scrivener (.scrivx / RTF) & Offline Diagnostic Tools */}
+              {/* Collapsible Raw (.scrivx / RTF) & Offline Diagnostic Tools */}
               <section className="space-y-2.5">
                 <button
                   type="button"
                   onClick={() => setShowDevTools((v) => !v)}
-                  className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  className="flex min-h-[40px] w-full items-center justify-between rounded-lg px-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
                   <span>{t.settings.sync.devToolsToggle}</span>
                   <ChevronDown
@@ -1505,20 +1513,20 @@ export const SettingsModal: React.FC = () => {
                 </button>
 
                 {showDevTools && (
-                  <div className="space-y-3 rounded-xl border border-[var(--divider)] bg-black/[0.02] p-3.5 dark:bg-white/[0.03]">
+                  <div className="space-y-3 rounded-lg border border-[var(--divider)] bg-[var(--surface-sheets)] p-3.5">
                     <button
                       type="button"
                       onClick={() => setNetworkOnline(!driveStatus.isOnline)}
-                      className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--surface-editor)] px-3 text-xs font-medium text-[var(--text-primary)] ring-1 ring-[var(--divider)] hover:bg-black/[0.03]"
+                      className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--surface-editor)] px-3 text-xs font-medium text-[var(--text-primary)] ring-1 ring-[var(--divider)] hover:bg-[var(--binder-hover)]"
                     >
                       {driveStatus.isOnline ? (
                         <>
-                          <WifiOff className="h-3.5 w-3.5 text-amber-500" />
+                          <WifiOff className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
                           <span>{t.settings.sync.switchOfflineButton}</span>
                         </>
                       ) : (
                         <>
-                          <Wifi className="h-3.5 w-3.5 text-emerald-500" />
+                          <Wifi className="h-3.5 w-3.5 text-[var(--accent)]" />
                           <span>{t.settings.sync.restoreOnlineButton}</span>
                         </>
                       )}
@@ -1527,7 +1535,7 @@ export const SettingsModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setShowRawInspector((v) => !v)}
-                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-black/[0.04] text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.08] dark:bg-white/[0.06]"
+                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-black/[0.04] text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.08] dark:bg-white/[0.06]"
                     >
                       <FileCode2 className="h-3.5 w-3.5 text-[var(--accent)]" />
                       <span>
@@ -1538,7 +1546,7 @@ export const SettingsModal: React.FC = () => {
                     </button>
 
                     {showRawInspector && (
-                      <div className="rounded-xl border border-[var(--divider)] bg-[var(--surface-library)] p-3">
+                      <div className="rounded-lg border border-[var(--divider)] bg-[var(--surface-library)] p-3">
                         <div className="mb-2 flex gap-1.5">
                           <button
                             type="button"
@@ -1563,7 +1571,7 @@ export const SettingsModal: React.FC = () => {
                             {paths.contentRtfPath || 'content.rtf'}
                           </button>
                         </div>
-                        <pre className="select-text max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--surface-editor)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        <pre className="select-text max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[var(--surface-editor)] p-2.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
                           {inspectorTab === 'scrivx'
                             ? rawScrivxXml
                             : activeRawRtf ||

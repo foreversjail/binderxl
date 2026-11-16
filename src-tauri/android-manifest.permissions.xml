@@ -1,16 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Step 7 Section 3.2 & 4.1: Android Manifest Permissions & Deep Link Intent Filter
-  Automatically merged / applied to `src-tauri/gen/android/app/src/main/AndroidManifest.xml`
-  for Storage Access Framework (SAF) persistent directory tree read/write and
-  OAuth 2.0 PKCE Deep Link callback (`scrivulysses://oauth/callback`).
+  Android Manifest Security-Hardened Permissions & Deep Link Intent Filter
+  - Uses Storage Access Framework (SAF) via `tauri-plugin-android-fs` on Android 11+ with scoped storage only
+  - Disables ADB / cloud backup extraction (`allowBackup="false"`, `fullBackupContent="false"`)
+  - OAuth 2.0 PKCE Deep Link callback (`scrivulysses://oauth/callback`), paired with package-pinned `intent://` on loopback
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
 
-    <application android:requestLegacyExternalStorage="true">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"

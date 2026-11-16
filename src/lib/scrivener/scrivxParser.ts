@@ -9,6 +9,33 @@ const VALID_BINDER_TYPES = new Set<BinderItemType>([
   'Text',
 ]);
 
+/**
+ * Maximum allowed `.scrivx` XML payload size (15 MB) to guard against XML memory exhaustion.
+ */
+export const MAX_SCRIVX_XML_BYTES = 15 * 1024 * 1024;
+
+/**
+ * Strict allowlist pattern for Scrivener BinderItem UUIDs / IDs:
+ * Must begin with an ASCII alphanumeric character and contain only `[A-Za-z0-9_-]` (max 64 chars).
+ * Blocks `.`, `..`, `/`, `\`, `:`, `%`, null bytes, and all path traversal payloads.
+ */
+const SAFE_SCRIVENER_UUID_REGEX = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export function isValidScrivenerUuid(uuid: string): boolean {
+  if (typeof uuid !== 'string') return false;
+  return SAFE_SCRIVENER_UUID_REGEX.test(uuid.trim());
+}
+
+export function assertSafeScrivenerUuid(uuid: string): string {
+  const trimmed = typeof uuid === 'string' ? uuid.trim() : '';
+  if (!SAFE_SCRIVENER_UUID_REGEX.test(trimmed)) {
+    throw new Error(
+      `보안상 허용되지 않는 Scrivener 문서 식별자(UUID) 형식입니다: "${String(uuid).slice(0, 64)}"`
+    );
+  }
+  return trimmed.toUpperCase();
+}
+
 export interface ScrivenerDocumentPaths {
   scrivxPath: string;
   dataDir: string;
@@ -25,12 +52,15 @@ export function getScrivenerPaths(
   uuid?: string
 ): ScrivenerDocumentPaths {
   const cleanRoot = projectFolderName.replace(/[\\/]+$/, '');
-  const baseName = cleanRoot.replace(/\.scriv$/i, '').split(/[\\/]/).pop() || 'Project';
-  const normalizedUuid = uuid ? uuid.toUpperCase() : '';
+  const rawBase =
+    cleanRoot.replace(/\.scriv$/i, '').split(/[\\/]/).pop() || 'Project';
+  const safeBase =
+    rawBase === '.' || rawBase === '..' ? 'Project' : rawBase;
+  const normalizedUuid = uuid ? assertSafeScrivenerUuid(uuid) : '';
   const dataDir = normalizedUuid ? `Files/Data/${normalizedUuid}` : 'Files/Data';
 
   return {
-    scrivxPath: `${baseName}.scrivx`,
+    scrivxPath: `${safeBase}.scrivx`,
     dataDir,
     contentRtfPath: normalizedUuid ? `${dataDir}/content.rtf` : '',
     synopsisTxtPath: normalizedUuid ? `${dataDir}/synopsis.txt` : '',
@@ -84,6 +114,15 @@ function parseXmlDocument(xmlContent: string): {
   doc: XMLDocument;
   xmlDecl: string;
 } {
+  if (xmlContent.length > MAX_SCRIVX_XML_BYTES) {
+    throw new Error(
+      `.scrivx 파일 크기가 허용 한도(${Math.round(MAX_SCRIVX_XML_BYTES / (1024 * 1024))}MB)를 초과했습니다.`
+    );
+  }
+  if (/<!ENTITY\b/i.test(xmlContent)) {
+    throw new Error('보안상 외부/내부 XML 엔티티(<!ENTITY>)가 포함된 .scrivx 파일은 허용되지 않습니다.');
+  }
+
   const declMatch = xmlContent.match(/^\s*(<\?xml[^?]*\?>)/i);
   const xmlDecl = declMatch
     ? declMatch[1]
@@ -124,7 +163,11 @@ function normalizeBinderType(rawType: string | null): BinderItemType {
 }
 
 function parseBinderItemElement(el: Element): BinderItem {
-  const uuid = (el.getAttribute('UUID') || generateScrivenerUuid()).toUpperCase();
+  const rawAttrUuid = el.getAttribute('UUID');
+  const uuid =
+    rawAttrUuid && rawAttrUuid.trim().length > 0
+      ? assertSafeScrivenerUuid(rawAttrUuid)
+      : generateScrivenerUuid();
   const type = normalizeBinderType(el.getAttribute('Type'));
   const created = el.getAttribute('Created') || formatScrivenerTimestamp();
   const modified = el.getAttribute('Modified') || created;
@@ -151,11 +194,11 @@ function findBinderItemElementByUuid(
   root: Element,
   targetUuid: string
 ): Element | null {
-  const upperTarget = targetUuid.toUpperCase();
+  const upperTarget = assertSafeScrivenerUuid(targetUuid);
   const items = root.getElementsByTagName('BinderItem');
   for (let i = 0; i < items.length; i += 1) {
     const el = items[i];
-    if ((el.getAttribute('UUID') || '').toUpperCase() === upperTarget) {
+    if ((el.getAttribute('UUID') || '').trim().toUpperCase() === upperTarget) {
       return el;
     }
   }
@@ -165,12 +208,16 @@ function findBinderItemElementByUuid(
 function collectElementUuids(binderItemEl: Element): string[] {
   const uuids: string[] = [];
   const ownUuid = binderItemEl.getAttribute('UUID');
-  if (ownUuid) uuids.push(ownUuid.toUpperCase());
+  if (ownUuid && ownUuid.trim()) {
+    uuids.push(assertSafeScrivenerUuid(ownUuid));
+  }
 
   const nested = binderItemEl.getElementsByTagName('BinderItem');
   for (let i = 0; i < nested.length; i += 1) {
     const id = nested[i].getAttribute('UUID');
-    if (id) uuids.push(id.toUpperCase());
+    if (id && id.trim()) {
+      uuids.push(assertSafeScrivenerUuid(id));
+    }
   }
   return uuids;
 }
@@ -215,7 +262,9 @@ function createBinderItemElement(
   }
 ): Element {
   const now = formatScrivenerTimestamp();
-  const uuid = (item.uuid || generateScrivenerUuid()).toUpperCase();
+  const uuid = item.uuid
+    ? assertSafeScrivenerUuid(item.uuid)
+    : generateScrivenerUuid();
   const created = item.created || now;
   const modified = item.modified || created;
 
@@ -286,7 +335,9 @@ export function addBinderItemInScrivx(
   }
 
   const now = formatScrivenerTimestamp();
-  const uuid = (options.uuid || generateScrivenerUuid()).toUpperCase();
+  const uuid = options.uuid
+    ? assertSafeScrivenerUuid(options.uuid)
+    : generateScrivenerUuid();
   const created = options.created || now;
   const modified = options.modified || created;
 

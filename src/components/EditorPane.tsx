@@ -5,12 +5,15 @@ import {
   AlertTriangle,
   AlignVerticalJustifyCenter,
   Check,
+  ChevronRight,
   Cloud,
   CloudOff,
   Columns2,
   Eye,
   FilePlus2,
   FolderSearch,
+  Maximize2,
+  Minimize2,
   PanelLeft,
   Pin,
   Quote,
@@ -42,9 +45,11 @@ import {
 import {
   collectAllTextSheetsWithFolders,
   findItemByUuid,
+  findParentOfItem,
   formatCounter,
   isInsideTrash,
   isSystemRootFolder,
+  normalizeBinderTitle,
 } from '../utils/treeUtils';
 import { EditorFindReplaceBar } from './EditorFindReplaceBar';
 import {
@@ -193,12 +198,6 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
     [onRegisterHandle, slot]
   );
 
-  /**
-   * Typewriter Scrolling (direction/4.md Section 3.1):
-   * Calculates the active caret line's Y coordinate and smoothly scrolls the
-   * editor container so the caret line stays vertically centered in the visible
-   * viewport (excluding mobile virtual keyboard height when open).
-   */
   const centerPosInVisibleViewport = useCallback(
     (
       view: EditorView | null,
@@ -275,7 +274,6 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
     }
   }, [sheet?.uuid]);
 
-  // Re-center immediately when Typewriter Mode is enabled or mobile virtual keyboard resizes
   useEffect(() => {
     if (!typewriterMode) return;
 
@@ -407,7 +405,7 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
       {isSplitMode && (
         <div
           data-testid={`split-pane-header-${slot}`}
-          className={`z-10 flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] px-3 transition-opacity duration-300 ${
+          className={`z-10 flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] bg-[var(--surface-sheets)] px-3 transition-opacity duration-300 ${
             isDistractionFree
               ? 'pointer-events-none opacity-0'
               : 'opacity-100'
@@ -430,7 +428,7 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
                   onSelectSlotSheet(e.target.value);
                 }
               }}
-              className="min-w-0 max-w-full flex-1 truncate rounded-lg bg-transparent py-1 text-xs font-medium text-[var(--text-primary)] outline-none hover:bg-black/[0.04] focus:ring-1 focus:ring-[var(--accent)] dark:hover:bg-white/[0.06]"
+              className="min-w-0 max-w-full flex-1 truncate rounded bg-transparent py-1 text-xs font-medium text-[var(--text-primary)] outline-none hover:bg-[var(--binder-hover)] focus:ring-1 focus:ring-[var(--accent)]"
             >
               {!sheet && <option value="">{t.editor.noSheetSelectedTitle}</option>}
               {selectOptions.map((opt) => (
@@ -446,19 +444,30 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
+            {sheet && doc && (
+              <button
+                type="button"
+                onClick={cycleCounterMode}
+                title={t.editor.counterBadgeTitle}
+                className="mr-1 rounded px-1.5 py-0.5 text-[10.5px] tabular-nums text-[var(--text-muted)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
+              >
+                {formatCounter(doc.content, counterMode, locale)}
+              </button>
+            )}
+
             <button
               type="button"
               disabled={!sheet}
               onClick={onToggleFind}
               aria-label={t.editor.findReplaceAria}
               title={t.editor.findReplaceTitle}
-              className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors disabled:opacity-35 ${
+              className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors disabled:opacity-35 ${
                 findState.open
                   ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
-                  : 'text-[var(--text-muted)] hover:bg-black/[0.05] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.06]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Search className="h-3.5 w-3.5" />
+              <Search className="h-3.5 w-3.5" strokeWidth={1.6} />
             </button>
 
             <button
@@ -467,13 +476,13 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
               onClick={onToggleSlotInspector}
               aria-label={t.editor.synopsisNotesAria}
               title={t.editor.synopsisNotesTitle}
-              className={`relative flex h-7 w-7 items-center justify-center rounded-lg transition-colors disabled:opacity-35 ${
+              className={`relative flex h-7 w-7 items-center justify-center rounded-md transition-colors disabled:opacity-35 ${
                 isSlotInspectorOpen
                   ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
-                  : 'text-[var(--text-muted)] hover:bg-black/[0.05] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.06]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Pin className="h-3.5 w-3.5" />
+              <Pin className="h-3.5 w-3.5" strokeWidth={1.6} />
               {hasNotesOrSynopsis && !isSlotInspectorOpen && (
                 <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
               )}
@@ -486,9 +495,9 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
                 onClick={onCloseSplitPane}
                 aria-label={t.editor.closeSplitPaneAria}
                 title={t.editor.closeSplitPaneAria}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-black/[0.05] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.06]"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3.5 w-3.5" strokeWidth={1.6} />
               </button>
             )}
           </div>
@@ -514,7 +523,7 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
         />
       )}
 
-      {/* Step 4 Section 4: Backdrop-blur Quick Reference Floating Card */}
+      {/* Backdrop-blur Quick Reference Floating Card */}
       {isSlotInspectorOpen && sheet && doc && (
         <QuickReferenceCard
           sheet={sheet}
@@ -528,7 +537,7 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
         />
       )}
 
-      {/* Center Plain Text Block Writing Canvas */}
+      {/* Center Plain Text Manuscript Writing Canvas */}
       {sheet && doc ? (
         <div
           ref={scrollContainerRef}
@@ -537,9 +546,6 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
             if (isQuickMenuOpen) {
               onDismissQuickMenu();
             }
-            if (isDistractionFree) {
-              setDistractionFree(false);
-            }
             if (e.target === e.currentTarget) {
               proseEditorRef.current?.focus();
             }
@@ -547,24 +553,26 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
           style={{
             paddingLeft: isSplitMode
               ? 'min(var(--editor-padding-x), 10%)'
-              : 'min(var(--editor-padding-x), 22%)',
+              : 'min(var(--editor-padding-x), 20%)',
             paddingRight: isSplitMode
               ? 'min(var(--editor-padding-x), 10%)'
-              : 'min(var(--editor-padding-x), 22%)',
+              : 'min(var(--editor-padding-x), 20%)',
             paddingTop: typewriterMode
               ? 'calc(var(--app-height, 100vh) * 0.5)'
-              : '1rem',
+              : isSplitMode
+                ? '2rem'
+                : '3.25rem',
             paddingBottom: typewriterMode
               ? 'calc(var(--app-height, 100vh) * 0.5)'
-              : '7rem',
+              : '8rem',
           }}
           className="flex-1 overflow-y-auto"
         >
-          <div
+          <article
             style={{ fontFamily: 'var(--editor-font-family)' }}
-            className="mx-auto w-full max-w-[720px]"
+            className="mx-auto w-full max-w-[39rem]"
           >
-            {/* Sheet Title */}
+            {/* Editorial Sheet Title */}
             <input
               type="text"
               value={sheet.title}
@@ -593,12 +601,20 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
                 color: 'var(--editor-text)',
                 caretColor: 'var(--editor-accent)',
               }}
-              className={`select-text mb-6 w-full bg-transparent text-2xl font-semibold tracking-tight transition-opacity duration-200 placeholder:text-[var(--text-muted)]/50 focus:outline-none sm:text-[26px] ${
+              className={`select-text w-full bg-transparent text-[26px] font-medium leading-[1.2] tracking-[-0.015em] transition-opacity duration-200 placeholder:text-[var(--text-muted)]/45 focus:outline-none sm:text-[32px] ${
                 paragraphFocus && isProseFocused ? 'opacity-30' : 'opacity-100'
               }`}
             />
 
-            {/* Block-level Plain Text Prose Editor (Step 3 + Step 4 + Find/Replace extensions) */}
+            {/* Signature Mint Editorial Divider Rule */}
+            <div
+              aria-hidden="true"
+              className={`mb-9 mt-5 h-px w-16 bg-[var(--accent)]/45 transition-opacity duration-200 ${
+                paragraphFocus && isProseFocused ? 'opacity-30' : 'opacity-100'
+              }`}
+            />
+
+            {/* Block-level Plain Text Prose Editor */}
             <PlainTextProseEditor
               key={`${slot}:${sheet.uuid}`}
               ref={bindEditorRef}
@@ -623,11 +639,11 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
               }
               layoutMeasureKey={layoutMeasureKey}
             />
-          </div>
+          </article>
         </div>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <p className="text-base font-medium text-[var(--text-secondary)]">
+          <p className="text-base font-semibold text-[var(--text-secondary)]">
             {hasOpenProject
               ? t.editor.noSheetSelectedTitle
               : t.editor.noProjectOpenTitle}
@@ -642,9 +658,9 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
               <button
                 type="button"
                 onClick={() => setProjectExplorerOpen(true)}
-                className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                className="flex min-h-[38px] items-center gap-2 rounded-md bg-[var(--accent)] px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90"
               >
-                <FolderSearch className="h-4 w-4" />
+                <FolderSearch className="h-4 w-4" strokeWidth={1.6} />
                 <span>{t.editor.openScrivProjectButton}</span>
               </button>
             )}
@@ -654,37 +670,17 @@ const SingleEditorCanvas: React.FC<SingleEditorCanvasProps> = ({
                 onClick={() =>
                   addTextSheet(selectedFolderId, t.common.untitledSheet)
                 }
-                className={`flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-xs font-medium transition-opacity hover:opacity-90 ${
+                className={`flex min-h-[38px] items-center gap-2 rounded-md px-4 text-xs font-semibold transition-opacity hover:opacity-90 ${
                   hasOpenProject
                     ? 'bg-[var(--accent)] text-white'
                     : 'bg-[var(--selection-bg)] text-[var(--accent)]'
                 }`}
               >
-                <FilePlus2 className="h-4 w-4" />
+                <FilePlus2 className="h-4 w-4" strokeWidth={1.6} />
                 <span>{t.editor.createNewTextSheetButton}</span>
               </button>
             )}
           </div>
-        </div>
-      )}
-
-      {/* Bottom-Right Minimal Translucent Real-Time Counter Badge (direction/4.md Section 2) */}
-      {sheet && doc && (
-        <div className="pointer-events-none absolute bottom-3 right-3 z-20 sm:bottom-3 sm:right-5">
-          <button
-            type="button"
-            onClick={cycleCounterMode}
-            title={t.editor.counterBadgeTitle}
-            className={`pointer-events-auto flex min-h-[44px] min-w-[44px] items-center justify-end px-2 transition-opacity duration-300 ${
-              isDistractionFree
-                ? 'opacity-45 hover:opacity-90'
-                : 'opacity-85 hover:opacity-100'
-            }`}
-          >
-            <span className="rounded-full border border-[var(--divider)] bg-[var(--surface-sheets)]/80 px-3 py-1 text-[11px] font-medium tabular-nums text-[var(--text-muted)] shadow-sm backdrop-blur-md">
-              {formatCounter(doc.content, counterMode, locale)}
-            </span>
-          </button>
         </div>
       )}
     </section>
@@ -697,6 +693,7 @@ export const EditorPane: React.FC = () => {
   const documents = useScrivStore((s) => s.documents);
   const selectedFolderId = useScrivStore((s) => s.selectedFolderId);
   const selectedSheetId = useScrivStore((s) => s.selectedSheetId);
+  const desktopLayout = useScrivStore((s) => s.desktopLayout);
   const isSplitView = useScrivStore((s) => s.isSplitView);
   const splitDirection = useScrivStore((s) => s.splitDirection);
   const secondarySheetId = useScrivStore((s) => s.secondarySheetId);
@@ -741,6 +738,7 @@ export const EditorPane: React.FC = () => {
   const setProjectExplorerOpen = useScrivStore((s) => s.setProjectExplorerOpen);
 
   const setMobilePane = useScrivStore((s) => s.setMobilePane);
+  const setDesktopLayout = useScrivStore((s) => s.setDesktopLayout);
   const toggleSidebarFromEditor = useScrivStore(
     (s) => s.toggleSidebarFromEditor
   );
@@ -754,6 +752,7 @@ export const EditorPane: React.FC = () => {
 
   const isTabletOrDesktop = useIsTabletOrDesktop(768);
   const effectiveSplitView = isTabletOrDesktop && isSplitView;
+  const isFocusLayout = desktopLayout === 'editor-only';
 
   const [showSyncToast, setShowSyncToast] = useState(false);
   const [isQuickMenuOpen, setIsQuickMenuOpen] = useState(false);
@@ -799,19 +798,50 @@ export const EditorPane: React.FC = () => {
     activeSlot === 'secondary' ? secondarySheet : primarySheet;
   const focusedSlotDoc = activeSlot === 'secondary' ? secondaryDoc : primaryDoc;
 
+  const hasOpenProject = Boolean(
+    driveMapping ||
+      dropboxMapping ||
+      (storageKind === 'local' && localProjectRoot)
+  );
+
+  const formatFolderLabel = useCallback(
+    (folder: BinderItem | null): string => {
+      if (!folder) return '';
+      if (!hasOpenProject && isSystemRootFolder(folder.type)) {
+        return t.library.emptySystemFolderTitle(folder.type, folder.title);
+      }
+      return (
+        normalizeBinderTitle(folder.title, folder.type, locale) ||
+        t.common.untitled
+      );
+    },
+    [hasOpenProject, locale, t.common.untitled, t.library]
+  );
+
+  const breadcrumbFolderName = useMemo(() => {
+    if (focusedSlotSheet) {
+      const parent = findParentOfItem(binder, focusedSlotSheet.uuid);
+      if (parent) return formatFolderLabel(parent);
+    }
+    const fallbackFolder = findItemByUuid(binder, selectedFolderId);
+    return formatFolderLabel(fallbackFolder);
+  }, [binder, focusedSlotSheet, formatFolderLabel, selectedFolderId]);
+
   const selectableSheets = useMemo(() => {
     const entries = collectAllTextSheetsWithFolders(binder).filter(
       (entry) => !entry.inTrash
     );
     return entries.map((entry) => {
       const folderNames = entry.folderTrail.map((f) => {
-        if (isSystemRootFolder(f.type)) {
+        if (!hasOpenProject && isSystemRootFolder(f.type)) {
           return t.library.emptySystemFolderTitle(
             f.type,
             f.title || t.common.untitled
           );
         }
-        return f.title || t.common.untitled;
+        return (
+          normalizeBinderTitle(f.title, f.type, locale) || t.common.untitled
+        );
       });
       const sheetTitle = entry.sheet.title || t.common.untitled;
       return {
@@ -822,7 +852,7 @@ export const EditorPane: React.FC = () => {
             : sheetTitle,
       };
     });
-  }, [binder, t.common.untitled, t.library]);
+  }, [binder, hasOpenProject, locale, t.common.untitled, t.library]);
 
   const openFindForSlot = useCallback(
     (slot: SplitPaneSlot, showReplace: boolean) => {
@@ -878,12 +908,6 @@ export const EditorPane: React.FC = () => {
     }));
   }, []);
 
-  const hasOpenProject = Boolean(
-    driveMapping ||
-      dropboxMapping ||
-      (storageKind === 'local' && localProjectRoot)
-  );
-
   const counterModeOptions: { id: CounterMode; label: string }[] = [
     { id: 'chars', label: t.editor.counterOptions.chars },
     { id: 'charsNoSpace', label: t.editor.counterOptions.charsNoSpace },
@@ -935,7 +959,7 @@ export const EditorPane: React.FC = () => {
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isDistractionFree && e.clientY < 64) {
+    if (isDistractionFree && e.clientY < 56) {
       setDistractionFree(false);
     }
   };
@@ -944,6 +968,9 @@ export const EditorPane: React.FC = () => {
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setMobilePane('sheets');
     } else {
+      if (isDistractionFree) {
+        setDistractionFree(false);
+      }
       toggleSidebarFromEditor();
     }
   };
@@ -956,29 +983,37 @@ export const EditorPane: React.FC = () => {
 
   const hasActiveFocusFeature = typewriterMode || paragraphFocus;
 
-  /**
-   * Step 5 Section 2.2: Intuitive Sync Status Icon
-   * (온라인 동기화 완료 / 오프라인 작업 중 / 동기화 진행 중 / 충돌 감지)
-   */
   const renderSyncIcon = () => {
     if (storageKind === 'local') {
       if (driveStatus.syncState === 'syncing') {
         return (
-          <RefreshCw className="h-[17px] w-[17px] animate-spin text-[var(--accent)]" />
+          <RefreshCw
+            className="h-4 w-4 animate-spin text-[var(--accent)]"
+            strokeWidth={1.6}
+          />
         );
       }
       if (driveStatus.syncState === 'pending' || driveStatus.dirtyCount > 0) {
         return (
           <span className="relative inline-flex items-center justify-center">
-            <Smartphone className="h-[18px] w-[18px] text-[var(--text-secondary)]" />
-            <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500" />
+            <Smartphone
+              className="h-4 w-4 text-[var(--text-secondary)]"
+              strokeWidth={1.6}
+            />
+            <span className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />
           </span>
         );
       }
       return (
         <span className="relative inline-flex items-center justify-center">
-          <Smartphone className="h-[18px] w-[18px] text-[var(--text-secondary)]" />
-          <Check className="absolute -bottom-0.5 -right-1 h-2.5 w-2.5 rounded-full bg-[var(--editor-bg)] text-emerald-500" />
+          <Smartphone
+            className="h-4 w-4 text-[var(--text-secondary)]"
+            strokeWidth={1.6}
+          />
+          <Check
+            className="absolute -bottom-0.5 -right-1 h-2.5 w-2.5 rounded-full bg-[var(--editor-bg)] text-[var(--accent)]"
+            strokeWidth={2}
+          />
         </span>
       );
     }
@@ -987,15 +1022,20 @@ export const EditorPane: React.FC = () => {
       storageKind === 'dropbox' ? dropboxStatus : driveStatus;
 
     if (activeCloudStatus.syncState === 'conflict') {
-      return <AlertTriangle className="h-[18px] w-[18px] text-amber-500" />;
+      return (
+        <AlertTriangle className="h-4 w-4 text-amber-500" strokeWidth={1.6} />
+      );
     }
 
     if (!activeCloudStatus.connected || !activeCloudStatus.isOnline) {
       return (
         <span className="relative inline-flex items-center justify-center">
-          <CloudOff className="h-[18px] w-[18px] text-[var(--text-muted)]" />
+          <CloudOff
+            className="h-4 w-4 text-[var(--text-muted)]"
+            strokeWidth={1.6}
+          />
           {activeCloudStatus.dirtyCount > 0 && (
-            <span className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-amber-500" />
+            <span className="absolute -right-1 -top-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />
           )}
         </span>
       );
@@ -1003,7 +1043,10 @@ export const EditorPane: React.FC = () => {
 
     if (activeCloudStatus.syncState === 'syncing') {
       return (
-        <RefreshCw className="h-[17px] w-[17px] animate-spin text-[var(--accent)]" />
+        <RefreshCw
+          className="h-4 w-4 animate-spin text-[var(--accent)]"
+          strokeWidth={1.6}
+        />
       );
     }
 
@@ -1013,20 +1056,31 @@ export const EditorPane: React.FC = () => {
     ) {
       return (
         <span className="relative inline-flex items-center justify-center">
-          <Cloud className="h-[18px] w-[18px] text-[var(--text-secondary)]" />
-          <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-amber-500" />
+          <Cloud
+            className="h-4 w-4 text-[var(--text-secondary)]"
+            strokeWidth={1.6}
+          />
+          <span className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />
         </span>
       );
     }
 
     if (activeCloudStatus.syncState === 'error') {
-      return <AlertTriangle className="h-[18px] w-[18px] text-rose-500" />;
+      return (
+        <AlertTriangle className="h-4 w-4 text-rose-500" strokeWidth={1.6} />
+      );
     }
 
     return (
       <span className="relative inline-flex items-center justify-center">
-        <Cloud className="h-[18px] w-[18px] text-[var(--text-secondary)]" />
-        <Check className="absolute -bottom-0.5 -right-1 h-2.5 w-2.5 rounded-full bg-[var(--editor-bg)] text-emerald-500" />
+        <Cloud
+          className="h-4 w-4 text-[var(--text-secondary)]"
+          strokeWidth={1.6}
+        />
+        <Check
+          className="absolute -bottom-0.5 -right-1 h-2.5 w-2.5 rounded-full bg-[var(--editor-bg)] text-[var(--accent)]"
+          strokeWidth={2}
+        />
       </span>
     );
   };
@@ -1088,6 +1142,84 @@ export const EditorPane: React.FC = () => {
       : s.driveSyncedManual;
   };
 
+  const getShortFooterSyncInfo = (): { label: string; dotClass: string } => {
+    const short = t.editor.footerSyncShort;
+    if (storageKind === 'local') {
+      if (driveStatus.syncState === 'syncing') {
+        return { label: short.saving, dotClass: 'bg-[var(--accent)] animate-pulse' };
+      }
+      if (driveStatus.syncState === 'pending' || driveStatus.dirtyCount > 0) {
+        return {
+          label: short.pending(driveStatus.dirtyCount),
+          dotClass: 'bg-amber-500',
+        };
+      }
+      return {
+        label: settings.autoSaveEnabled ? short.savedAuto : short.savedManual,
+        dotClass: 'bg-[var(--accent)]',
+      };
+    }
+
+    const activeCloudStatus =
+      storageKind === 'dropbox' ? dropboxStatus : driveStatus;
+
+    if (activeCloudStatus.syncState === 'conflict') {
+      return { label: short.conflict, dotClass: 'bg-amber-500' };
+    }
+    if (!activeCloudStatus.connected || !activeCloudStatus.isOnline) {
+      return {
+        label: short.offline(activeCloudStatus.dirtyCount),
+        dotClass:
+          activeCloudStatus.dirtyCount > 0
+            ? 'bg-amber-500'
+            : 'bg-[var(--text-muted)]/60',
+      };
+    }
+    if (activeCloudStatus.syncState === 'syncing') {
+      return {
+        label: short.saving,
+        dotClass: 'bg-[var(--accent)] animate-pulse',
+      };
+    }
+    if (
+      activeCloudStatus.syncState === 'pending' ||
+      activeCloudStatus.dirtyCount > 0
+    ) {
+      return {
+        label: short.pending(activeCloudStatus.dirtyCount),
+        dotClass: 'bg-amber-500',
+      };
+    }
+    if (activeCloudStatus.syncState === 'error') {
+      return { label: short.error, dotClass: 'bg-rose-500' };
+    }
+    return {
+      label: settings.autoSaveEnabled ? short.savedAuto : short.savedManual,
+      dotClass: 'bg-[var(--accent)]',
+    };
+  };
+
+  const handleSyncButtonAction = () => {
+    setIsQuickMenuOpen(false);
+    if (storageKind === 'local' && driveStatus.dirtyCount > 0) {
+      void syncNow();
+    } else {
+      const cloudStatus =
+        storageKind === 'dropbox' ? dropboxStatus : driveStatus;
+      if (
+        cloudStatus.connected &&
+        cloudStatus.isOnline &&
+        cloudStatus.dirtyCount > 0
+      ) {
+        void syncNow();
+      }
+    }
+    setShowSyncToast((prev) => !prev);
+    setTimeout(() => setShowSyncToast(false), 2600);
+  };
+
+  const footerSync = getShortFooterSyncInfo();
+
   return (
     <main
       onTouchStart={handleScreenTouchOrPointer}
@@ -1099,27 +1231,48 @@ export const EditorPane: React.FC = () => {
       }}
       className="relative flex h-full w-full flex-col transition-colors duration-150"
     >
-      {/* Minimal Top Header (Fades out smoothly on typing in Distraction-free Mode) */}
+      {/* Top Editorial Header with Breadcrumb + Minimal Icon Bar */}
       <header
-        className={`z-20 flex min-h-[56px] shrink-0 items-center justify-between px-3 pt-1 transition-all duration-500 ease-out sm:h-14 sm:px-5 sm:pt-0 ${
+        className={`z-20 flex min-h-[48px] shrink-0 items-center gap-2 border-b border-[var(--divider)] px-3 py-1.5 transition-all duration-300 ease-out md:px-6 ${
           isDistractionFree
-            ? 'pointer-events-none -translate-y-2 opacity-0'
+            ? 'pointer-events-none -translate-y-2 border-transparent opacity-0'
             : 'translate-y-0 opacity-100'
         }`}
       >
-        {/* Left: Sidebar Toggle Button (44x44px minimum touch target) */}
+        {/* Left: Sidebar Toggle Button */}
         <button
           type="button"
           onClick={handleSidebarButtonClick}
           aria-label={t.editor.sidebarToggleAria}
           title={t.editor.sidebarToggleTitle}
-          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+          className="-ml-1 flex min-h-[38px] min-w-[36px] shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)] md:min-h-[32px] md:min-w-[32px]"
         >
-          <PanelLeft className="h-[19px] w-[19px]" />
+          <PanelLeft className="h-4 w-4" strokeWidth={1.6} />
         </button>
 
-        {/* Right: [Find/Replace], [Split View (Tablet/Desktop)], [Writing Focus], [Pin], [Sync], [Settings] */}
-        <div className="flex items-center gap-1">
+        {/* Center-Left: Breadcrumb Trail (Folder › Sheet) */}
+        <nav
+          aria-label="Breadcrumb"
+          className="flex min-w-0 flex-1 items-center gap-1 text-[12.5px] text-[var(--text-muted)]"
+        >
+          {breadcrumbFolderName && (
+            <span className="truncate">{breadcrumbFolderName}</span>
+          )}
+          {breadcrumbFolderName && focusedSlotSheet && (
+            <ChevronRight
+              className="h-3 w-3 shrink-0 opacity-60"
+              strokeWidth={1.6}
+            />
+          )}
+          {focusedSlotSheet && (
+            <span className="truncate font-medium text-[var(--text-primary)]">
+              {focusedSlotSheet.title || t.common.untitled}
+            </span>
+          )}
+        </nav>
+
+        {/* Right: Crisp Editorial Tool Buttons */}
+        <div className="flex shrink-0 items-center gap-0.5">
           {/* In-Document Find & Replace Toggle */}
           <button
             type="button"
@@ -1131,13 +1284,13 @@ export const EditorPane: React.FC = () => {
             }}
             aria-label={t.editor.findReplaceAria}
             title={t.editor.findReplaceTitle}
-            className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition-colors disabled:opacity-35 ${
+            className={`flex min-h-[38px] min-w-[36px] items-center justify-center rounded-md transition-colors disabled:opacity-35 md:min-h-[32px] md:min-w-[32px] ${
               findStates[activeSlot].open
                 ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
-                : 'text-[var(--text-secondary)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Search className="h-[18px] w-[18px]" />
+            <Search className="h-4 w-4" strokeWidth={1.6} />
           </button>
 
           {/* Tablet / Desktop Split View Controls (>= 768px) */}
@@ -1153,16 +1306,16 @@ export const EditorPane: React.FC = () => {
                 aria-label={t.editor.splitViewToggleAria}
                 title={t.editor.splitViewToggleTitle}
                 aria-pressed={effectiveSplitView}
-                className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition-colors ${
+                className={`flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md transition-colors ${
                   effectiveSplitView
                     ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
-                    : 'text-[var(--text-secondary)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {splitDirection === 'horizontal' ? (
-                  <Rows2 className="h-[18px] w-[18px]" />
+                  <Rows2 className="h-4 w-4" strokeWidth={1.6} />
                 ) : (
-                  <Columns2 className="h-[18px] w-[18px]" />
+                  <Columns2 className="h-4 w-4" strokeWidth={1.6} />
                 )}
               </button>
 
@@ -1186,12 +1339,18 @@ export const EditorPane: React.FC = () => {
                       ? t.editor.splitDirectionHorizontal
                       : t.editor.splitDirectionVertical
                   }
-                  className="flex min-h-[36px] items-center gap-1 rounded-xl border border-[var(--divider)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+                  className="flex min-h-[28px] items-center gap-1 rounded-md border border-[var(--divider)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
                 >
                   {splitDirection === 'vertical' ? (
-                    <Rows2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <Rows2
+                      className="h-3.5 w-3.5 text-[var(--accent)]"
+                      strokeWidth={1.6}
+                    />
                   ) : (
-                    <Columns2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <Columns2
+                      className="h-3.5 w-3.5 text-[var(--accent)]"
+                      strokeWidth={1.6}
+                    />
                   )}
                   <span className="hidden lg:inline">
                     {splitDirection === 'vertical'
@@ -1209,15 +1368,15 @@ export const EditorPane: React.FC = () => {
             onClick={() => setIsQuickMenuOpen((prev) => !prev)}
             aria-label={t.editor.quickFocusAria}
             title={t.editor.quickFocusTitle}
-            className={`relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition-colors ${
+            className={`relative flex min-h-[38px] min-w-[36px] items-center justify-center rounded-md transition-colors md:min-h-[32px] md:min-w-[32px] ${
               isQuickMenuOpen || hasActiveFocusFeature
                 ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
-                : 'text-[var(--text-secondary)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <SlidersHorizontal className="h-[18px] w-[18px]" />
+            <SlidersHorizontal className="h-4 w-4" strokeWidth={1.6} />
             {hasActiveFocusFeature && !isQuickMenuOpen && (
-              <span className="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
             )}
           </button>
 
@@ -1235,45 +1394,55 @@ export const EditorPane: React.FC = () => {
             }}
             aria-label={t.editor.synopsisNotesAria}
             title={t.editor.synopsisNotesTitle}
-            className={`relative flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition-colors disabled:opacity-35 ${
+            className={`relative flex min-h-[38px] min-w-[36px] items-center justify-center rounded-md transition-colors disabled:opacity-35 md:min-h-[32px] md:min-w-[32px] ${
               isFocusedSlotInspectorOpen
                 ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
-                : 'text-[var(--text-secondary)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Pin className="h-[18px] w-[18px]" />
+            <Pin className="h-4 w-4" strokeWidth={1.6} />
             {hasNotesOrSynopsis && !isFocusedSlotInspectorOpen && (
-              <span className="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
             )}
           </button>
 
+          {/* Full-Canvas Focus Mode Toggle */}
+          {isTabletOrDesktop && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsQuickMenuOpen(false);
+                setDesktopLayout(isFocusLayout ? 'three-pane' : 'editor-only');
+              }}
+              aria-label={t.editor.distractionFreeAria}
+              title={t.editor.distractionFreeTitle}
+              aria-pressed={isFocusLayout}
+              className={`flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md transition-colors ${
+                isFocusLayout
+                  ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {isFocusLayout ? (
+                <Minimize2 className="h-4 w-4" strokeWidth={1.6} />
+              ) : (
+                <Maximize2 className="h-4 w-4" strokeWidth={1.6} />
+              )}
+            </button>
+          )}
+
+          {/* Sync Status Button */}
           <button
             type="button"
-            onClick={() => {
-              setIsQuickMenuOpen(false);
-              if (storageKind === 'local' && driveStatus.dirtyCount > 0) {
-                void syncNow();
-              } else {
-                const cloudStatus =
-                  storageKind === 'dropbox' ? dropboxStatus : driveStatus;
-                if (
-                  cloudStatus.connected &&
-                  cloudStatus.isOnline &&
-                  cloudStatus.dirtyCount > 0
-                ) {
-                  void syncNow();
-                }
-              }
-              setShowSyncToast((prev) => !prev);
-              setTimeout(() => setShowSyncToast(false), 2600);
-            }}
+            onClick={handleSyncButtonAction}
             aria-label={t.editor.syncStatusAria}
             title={getSyncStatusLabel()}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+            className="flex min-h-[38px] min-w-[36px] items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)] md:min-h-[32px] md:min-w-[32px]"
           >
             {renderSyncIcon()}
           </button>
 
+          {/* Preferences Modal Button */}
           <button
             type="button"
             onClick={() => {
@@ -1282,23 +1451,23 @@ export const EditorPane: React.FC = () => {
             }}
             aria-label={t.editor.openSettingsAria}
             title={t.editor.openSettingsTitle}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
+            className="flex min-h-[38px] min-w-[36px] items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)] md:min-h-[32px] md:min-w-[32px]"
           >
-            <Settings className="h-[18px] w-[18px]" />
+            <Settings className="h-4 w-4" strokeWidth={1.6} />
           </button>
         </div>
       </header>
 
-      {/* Quick Writing Focus Toggle Popover (direction/4.md Section 3) */}
+      {/* Quick Writing Focus Toggle Popover */}
       {isQuickMenuOpen && !isDistractionFree && (
         <div
           style={{
             backgroundColor:
-              'color-mix(in srgb, var(--surface-sheets) 86%, transparent)',
+              'color-mix(in srgb, var(--surface-editor) 96%, transparent)',
           }}
-          className="absolute right-3 top-14 z-30 w-72 rounded-2xl border border-[var(--divider)] p-3.5 shadow-2xl backdrop-blur-xl sm:right-5"
+          className="absolute right-3 top-12 z-30 w-72 rounded-xl border border-[var(--divider)] p-3 shadow-xl backdrop-blur-xl sm:right-6"
         >
-          <div className="mb-2.5 flex items-center justify-between px-1">
+          <div className="mb-2 flex items-center justify-between px-1">
             <span className="text-xs font-semibold text-[var(--text-primary)]">
               {t.editor.quickPopoverTitle}
             </span>
@@ -1314,17 +1483,20 @@ export const EditorPane: React.FC = () => {
             </button>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {/* Typewriter Mode Toggle */}
             <button
               type="button"
               role="switch"
               aria-checked={typewriterMode}
               onClick={toggleTypewriterMode}
-              className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+              className="flex min-h-[42px] w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--binder-hover)]"
             >
               <span className="flex items-center gap-2.5">
-                <AlignVerticalJustifyCenter className="h-4 w-4 text-[var(--accent)]" />
+                <AlignVerticalJustifyCenter
+                  className="h-4 w-4 text-[var(--accent)]"
+                  strokeWidth={1.6}
+                />
                 <span>
                   <span className="block text-xs font-medium text-[var(--text-primary)]">
                     {t.editor.typewriterTitle}
@@ -1338,7 +1510,7 @@ export const EditorPane: React.FC = () => {
                 className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                   typewriterMode
                     ? 'bg-[var(--accent)]'
-                    : 'bg-black/15 dark:bg-white/20'
+                    : 'bg-[var(--divider)]'
                 }`}
               >
                 <span
@@ -1355,10 +1527,13 @@ export const EditorPane: React.FC = () => {
               role="switch"
               aria-checked={paragraphFocus}
               onClick={toggleParagraphFocus}
-              className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+              className="flex min-h-[42px] w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--binder-hover)]"
             >
               <span className="flex items-center gap-2.5">
-                <Eye className="h-4 w-4 text-[var(--accent)]" />
+                <Eye
+                  className="h-4 w-4 text-[var(--accent)]"
+                  strokeWidth={1.6}
+                />
                 <span>
                   <span className="block text-xs font-medium text-[var(--text-primary)]">
                     {t.editor.paragraphFocusTitle}
@@ -1372,7 +1547,7 @@ export const EditorPane: React.FC = () => {
                 className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                   paragraphFocus
                     ? 'bg-[var(--accent)]'
-                    : 'bg-black/15 dark:bg-white/20'
+                    : 'bg-[var(--divider)]'
                 }`}
               >
                 <span
@@ -1389,10 +1564,13 @@ export const EditorPane: React.FC = () => {
               role="switch"
               aria-checked={smartPunctuation}
               onClick={toggleSmartPunctuation}
-              className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+              className="flex min-h-[42px] w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--binder-hover)]"
             >
               <span className="flex items-center gap-2.5">
-                <Quote className="h-4 w-4 text-[var(--accent)]" />
+                <Quote
+                  className="h-4 w-4 text-[var(--accent)]"
+                  strokeWidth={1.6}
+                />
                 <span>
                   <span className="block text-xs font-medium text-[var(--text-primary)]">
                     {t.editor.smartPunctTitle}
@@ -1406,7 +1584,7 @@ export const EditorPane: React.FC = () => {
                 className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                   smartPunctuation
                     ? 'bg-[var(--accent)]'
-                    : 'bg-black/15 dark:bg-white/20'
+                    : 'bg-[var(--divider)]'
                 }`}
               >
                 <span
@@ -1422,10 +1600,10 @@ export const EditorPane: React.FC = () => {
 
           {/* Counter Mode Quick Selector */}
           <div className="px-1">
-            <span className="mb-1.5 block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <span className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
               {t.editor.counterDisplayHeading}
             </span>
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               {counterModeOptions.map((opt) => {
                 const selected = settings.counterMode === opt.id;
                 return (
@@ -1433,14 +1611,14 @@ export const EditorPane: React.FC = () => {
                     key={opt.id}
                     type="button"
                     onClick={() => updateSettings({ counterMode: opt.id })}
-                    className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-2.5 text-xs transition-colors ${
+                    className={`flex min-h-[32px] w-full items-center justify-between rounded-md px-2 text-xs transition-colors ${
                       selected
                         ? 'bg-[var(--selection-bg)] font-semibold text-[var(--accent)]'
-                        : 'text-[var(--text-secondary)] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--binder-hover)]'
                     }`}
                   >
                     <span>{opt.label}</span>
-                    {selected && <Check className="h-3.5 w-3.5" />}
+                    {selected && <Check className="h-3.5 w-3.5" strokeWidth={1.8} />}
                   </button>
                 );
               })}
@@ -1451,7 +1629,7 @@ export const EditorPane: React.FC = () => {
 
       {/* Subtle Sync Status Popover */}
       {showSyncToast && !isDistractionFree && (
-        <div className="pointer-events-none absolute right-4 top-14 z-30 rounded-xl bg-[var(--surface-library)] px-3 py-2 text-xs text-[var(--text-secondary)] shadow-lg">
+        <div className="pointer-events-none absolute right-4 top-12 z-30 rounded-md border border-[var(--divider)] bg-[var(--surface-editor)] px-3 py-1.5 text-xs text-[var(--text-secondary)] shadow-md">
           {getSyncStatusLabel()}
         </div>
       )}
@@ -1557,6 +1735,45 @@ export const EditorPane: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Bottom Manuscript Status Footer */}
+      {focusedSlotSheet && focusedSlotDoc && (
+        <footer
+          className={`z-10 flex shrink-0 items-center justify-between border-t border-[var(--divider)] px-4 py-1.5 text-[11px] tabular-nums text-[var(--text-muted)] transition-opacity duration-300 md:px-6 ${
+            isDistractionFree
+              ? 'opacity-45 hover:opacity-100'
+              : 'opacity-100'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={cycleCounterMode}
+            title={t.editor.counterBadgeTitle}
+            className="-ml-1.5 inline-flex min-h-[28px] items-center gap-1.5 rounded px-1.5 py-0.5 text-left transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
+          >
+            <span>
+              {formatCounter(
+                focusedSlotDoc.content,
+                settings.counterMode,
+                locale
+              )}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSyncButtonAction}
+            title={getSyncStatusLabel()}
+            className="-mr-1.5 inline-flex min-h-[28px] items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
+          >
+            <span
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 rounded-full ${footerSync.dotClass}`}
+            />
+            <span className="truncate">{footerSync.label}</span>
+          </button>
+        </footer>
+      )}
     </main>
   );
 };

@@ -1127,7 +1127,6 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
         'android-fs:allow-write-text-file',
         'dialog:allow-open',
         'opener:default',
-        'shell:allow-open',
         'deep-link:default',
         'fs:allow-read',
         'fs:allow-write',
@@ -1139,6 +1138,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       for (const perm of requiredPerms) {
         expect(cap.permissions).toContain(perm);
       }
+      expect(cap.permissions).not.toContain('shell:allow-open');
 
       expect(
         cap.permissions.some(
@@ -1146,7 +1146,7 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
         )
       ).toBe(true);
 
-      expect(fs.existsSync(path.join(rootDir, '.env'))).toBe(true);
+      expect(fs.existsSync(path.join(rootDir, '.env.example'))).toBe(true);
     });
 
     it('patches generated AndroidManifest.xml idempotently (including Android 11+ browser <queries>) and configures GitHub Actions Android APK workflow without deprecated setup-android tools package', async () => {
@@ -1201,10 +1201,11 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       const patchedOnce = patchAndroidManifestContent(sampleTauriManifest);
       expect(patchedOnce).toContain('READ_EXTERNAL_STORAGE');
       expect(patchedOnce).toContain('WRITE_EXTERNAL_STORAGE');
-      expect(patchedOnce).toContain('MANAGE_EXTERNAL_STORAGE');
+      expect(patchedOnce).not.toContain('MANAGE_EXTERNAL_STORAGE');
       expect(patchedOnce).toContain('<queries>');
       expect(patchedOnce).toContain('android:scheme="https"');
-      expect(patchedOnce).toContain('android:requestLegacyExternalStorage="true"');
+      expect(patchedOnce).not.toContain('android:requestLegacyExternalStorage');
+      expect(patchedOnce).toContain('android:allowBackup="false"');
       expect(patchedOnce).toContain('android:launchMode="singleTask"');
       expect(patchedOnce).toContain('android:scheme="scrivulysses"');
       expect(patchedOnce).toContain('android:pathPrefix="/callback"');

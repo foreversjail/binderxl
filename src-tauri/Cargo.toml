@@ -1,7 +1,7 @@
 [package]
 name = "binderxl"
 version = "0.1.0"
-description = "Minimalist Ulysses-style Scrivener 3 Editor for Windows and Android"
+description = "Minimalist Writing Studio for Windows and Android"
 authors = ["BinderXL"]
 edition = "2021"
 
@@ -18,7 +18,6 @@ tauri-plugin-fs = "2"
 tauri-plugin-android-fs = "=30.2.0"
 tauri-plugin-http = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-shell = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }

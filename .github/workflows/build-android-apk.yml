@@ -10,19 +10,21 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-android-apk:
     name: Build & Sign BinderXL Android APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: 1. Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
 
       - name: 2. Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
@@ -43,7 +45,7 @@ jobs:
             librsvg2-dev
 
       - name: 4. Setup Java 17 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
@@ -51,18 +53,21 @@ jobs:
       - name: 5. Configure Android SDK, Platform 35, Build-Tools & NDK
         run: |
           # Use the pre-installed Android SDK on ubuntu-latest directly via cmdline-tools sdkmanager
-          # (avoids requesting the obsolete 'tools' package removed from newer Android SDK repos).
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "Using Android SDK root: $SDK_ROOT"
 
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "cmdline-tools not found; bootstrapping official Android commandlinetools-linux..."
+            echo "cmdline-tools not found; bootstrapping official Android commandlinetools-linux with SHA-256 verification..."
             sudo mkdir -p "$SDK_ROOT/cmdline-tools"
             sudo chown -R "$USER:$USER" "$SDK_ROOT"
-            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
-            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
+            CMDLINE_ZIP="/tmp/cmdline-tools.zip"
+            CMDLINE_SHA256="2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258"
+            curl -fsSL --proto '=https' --tlsv1.2 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$CMDLINE_ZIP"
+            echo "${CMDLINE_SHA256}  ${CMDLINE_ZIP}" | sha256sum -c -
+            unzip -q "$CMDLINE_ZIP" -d /tmp/cmdline-extract
+            rm -f "$CMDLINE_ZIP"
             mv /tmp/cmdline-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
             SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           fi
@@ -86,12 +91,12 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
       - name: 6. Setup Rust Toolchain & Android Targets
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
       - name: 7. Cache Rust Cargo Build Artifacts
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
@@ -115,33 +120,29 @@ jobs:
           done
           node scripts/patch-android-manifest.mjs
 
-      - name: 10. Build Tauri Android Release APK (ARM64)
+      - name: 10. Build Tauri Android Release APK (ARM64 — Public PKCE Client Only, Zero Client Secret Bundled)
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_GOOGLE_CLIENT_SECRET }}
           VITE_DROPBOX_APP_KEY: ${{ secrets.VITE_DROPBOX_APP_KEY }}
           VITE_GOOGLE_OAUTH_REDIRECT_URI: scrivulysses://oauth/callback
           VITE_DROPBOX_OAUTH_REDIRECT_URI: scrivulysses://oauth/callback
         run: |
-          # If GitHub Secrets are not set, fall back to repository .env values
           if [ -z "$VITE_GOOGLE_CLIENT_ID" ]; then
             unset VITE_GOOGLE_CLIENT_ID
-          fi
-          if [ -z "$VITE_GOOGLE_CLIENT_SECRET" ]; then
-            unset VITE_GOOGLE_CLIENT_SECRET
           fi
           if [ -z "$VITE_DROPBOX_APP_KEY" ]; then
             unset VITE_DROPBOX_APP_KEY
           fi
           npx tauri android build --apk --target aarch64 --ci
 
-      - name: 11. Zipalign & Sign APK (Ready for Direct Phone Installation)
+      - name: 11. Zipalign & Sign APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           mkdir -p dist-apk
           BUILD_TOOLS="${ANDROID_SDK_ROOT}/build-tools/35.0.0"
 
@@ -153,54 +154,81 @@ jobs:
           echo "Found built APK: $UNSIGNED_APK"
 
           KEYSTORE_FILE="$RUNNER_TEMP/binderxl-release.jks"
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+          ALIGNED_APK="$RUNNER_TEMP/BinderXL-aligned.apk"
+          FINAL_APK="dist-apk/BinderXL-android-arm64.apk"
+          trap 'rm -f "$KEYSTORE_FILE" "$ALIGNED_APK"' EXIT
+
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]] && [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::릴리스 태그(v*) 빌드에는 ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS 시크릿이 필수입니다."
+            exit 1
+          fi
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ]; then
+              echo "::error::ANDROID_KEYSTORE_PASSWORD 또는 ANDROID_KEY_ALIAS 시크릿이 비어 있습니다."
+              exit 1
+            fi
             echo "Using production keystore from GitHub Secrets..."
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
-            KS_PASS="${ANDROID_KEYSTORE_PASSWORD}"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            export KS_PASS="${ANDROID_KEYSTORE_PASSWORD}"
             KEY_ALIAS="${ANDROID_KEY_ALIAS}"
-            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            export KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
           else
-            echo "Generating self-signed keystore so APK installs directly on Android devices..."
-            KS_PASS="binderxl1234"
-            KEY_ALIAS="binderxl"
-            KEY_PASS="binderxl1234"
+            echo "Non-release CI build without ANDROID_KEYSTORE_BASE64: generating one-time ephemeral debug keystore..."
+            export KS_PASS="$(openssl rand -hex 24)"
+            KEY_ALIAS="binderxl-ephemeral"
+            export KEY_PASS="$KS_PASS"
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_FILE" \
               -alias "$KEY_ALIAS" \
               -keyalg RSA \
               -keysize 2048 \
-              -validity 10000 \
-              -storepass "$KS_PASS" \
-              -keypass "$KEY_PASS" \
-              -dname "CN=BinderXL, OU=Mobile, O=BinderXL, L=Seoul, S=Seoul, C=KR"
+              -validity 30 \
+              -storepass:env KS_PASS \
+              -keypass:env KEY_PASS \
+              -dname "CN=BinderXL CI Ephemeral, OU=Mobile, O=BinderXL, L=Seoul, S=Seoul, C=KR"
+            chmod 600 "$KEYSTORE_FILE"
           fi
-
-          ALIGNED_APK="$RUNNER_TEMP/BinderXL-aligned.apk"
-          FINAL_APK="dist-apk/BinderXL-android-arm64.apk"
 
           "$BUILD_TOOLS/zipalign" -f -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE_FILE" \
             --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass "pass:$KS_PASS" \
-            --key-pass "pass:$KEY_PASS" \
+            --ks-pass env:KS_PASS \
+            --key-pass env:KEY_PASS \
             --out "$FINAL_APK" \
             "$ALIGNED_APK"
 
+          unset KS_PASS KEY_PASS
           "$BUILD_TOOLS/apksigner" verify --verbose "$FINAL_APK"
           ls -lh "$FINAL_APK"
 
       - name: 12. Upload Signed APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact@v4
         with:
           name: BinderXL-Android-APK
           path: dist-apk/BinderXL-android-arm64.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: 13. Attach APK to GitHub Release (on v* tag push)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  release-android-apk:
+    name: Publish Signed APK to GitHub Release
+    needs: build-android-apk
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: 1. Download Signed APK Artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # actions/download-artifact@v4
+        with:
+          name: BinderXL-Android-APK
+          path: dist-apk
+
+      - name: 2. Attach APK to GitHub Release (on v* tag push)
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # softprops/action-gh-release@v2
         with:
           files: dist-apk/BinderXL-android-arm64.apk
           generate_release_notes: true

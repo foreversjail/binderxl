@@ -5,8 +5,12 @@ import {
   FilePlus2,
   FileText,
   Folder,
+  FolderInput,
   FolderPlus,
   MoreHorizontal,
+  Pencil,
+  Plus,
+  RotateCcw,
   Search,
   Trash2,
   X,
@@ -17,7 +21,7 @@ import {
 } from '../hooks/usePressDragReorder';
 import { useI18n } from '../lib/i18n';
 import { useScrivStore } from '../store/useScrivStore';
-import { BinderItem, DocumentData } from '../types/scrivener';
+import { AppLocale, BinderItem, DocumentData } from '../types/scrivener';
 import {
   ProjectSearchResult,
   SearchMatchField,
@@ -32,12 +36,56 @@ import {
   getTextStats,
   isInsideTrash,
   isSystemRootFolder,
+  normalizeBinderTitle,
 } from '../utils/treeUtils';
 import {
   ItemActionSheet,
   MoveToFolderDialog,
   TextPromptDialog,
 } from './ItemActionDialog';
+
+function formatSheetModifiedDate(
+  isoOrRaw: string | undefined,
+  locale: AppLocale
+): string | null {
+  if (!isoOrRaw) return null;
+  const parsed = new Date(isoOrRaw);
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  );
+  const startOfTarget = new Date(
+    parsed.getFullYear(),
+    parsed.getMonth(),
+    parsed.getDate()
+  );
+  const diffDays = Math.round(
+    (startOfToday.getTime() - startOfTarget.getTime()) / 86_400_000
+  );
+
+  if (diffDays === 0) {
+    return locale === 'ko' ? '오늘' : 'Today';
+  }
+  if (diffDays === 1) {
+    return locale === 'ko' ? '어제' : 'Yesterday';
+  }
+  if (parsed.getFullYear() === now.getFullYear()) {
+    return locale === 'ko'
+      ? `${parsed.getMonth() + 1}월 ${parsed.getDate()}일`
+      : parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
+  return locale === 'ko'
+    ? `${parsed.getFullYear()}.${String(parsed.getMonth() + 1).padStart(2, '0')}.${String(parsed.getDate()).padStart(2, '0')}`
+    : parsed.toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      });
+}
 
 interface SheetRowProps {
   item: BinderItem;
@@ -66,7 +114,7 @@ const SheetRow: React.FC<SheetRowProps> = ({
   onSelect,
   onOpenActions,
 }) => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
 
   const isFolder = item.type !== 'Text';
   const isArmed = armedUuid === item.uuid;
@@ -80,10 +128,13 @@ const SheetRow: React.FC<SheetRowProps> = ({
     dragState?.overUuid === item.uuid &&
     dragState.position === 'after';
 
+  const displayTitle =
+    normalizeBinderTitle(item.title, item.type, locale) || t.common.untitled;
+
   const dragProps = getItemDragProps({
     uuid: item.uuid,
     parentKey,
-    label: item.title || t.common.untitled,
+    label: displayTitle,
   });
 
   let preview = '';
@@ -110,6 +161,8 @@ const SheetRow: React.FC<SheetRowProps> = ({
     preview = getPreviewText(body) || doc?.synopsis || t.sheets.emptyBodyPreview;
   }
 
+  const dateLabel = formatSheetModifiedDate(item.modified, locale);
+
   return (
     <div
       {...dragProps}
@@ -117,98 +170,96 @@ const SheetRow: React.FC<SheetRowProps> = ({
         if (consumeInteractionClick()) return;
         onSelect();
       }}
-      className={`group relative flex cursor-pointer select-none items-start gap-3 rounded-xl px-4 py-3.5 transition-all ${
+      className={`group relative block w-full cursor-pointer select-none border-b border-[var(--divider-subtle)] px-4 py-3.5 text-left transition-colors ${
         isDragging
-          ? 'bg-[var(--selection-bg)] opacity-55 ring-2 ring-[var(--accent)]/60'
+          ? 'bg-[var(--linen-active)] opacity-55 ring-1 ring-inset ring-[var(--accent)]/60'
           : isArmed
-            ? 'scale-[0.99] bg-[var(--selection-bg)]/80 ring-1 ring-[var(--accent)]/50'
+            ? 'bg-[var(--linen-active)]/80 ring-1 ring-inset ring-[var(--accent)]/50'
             : isActive
-              ? 'bg-[var(--selection-bg)]'
+              ? 'bg-[var(--linen-active)]'
               : isSecondarySplit
-                ? 'bg-[var(--selection-bg)]/50'
-                : 'hover:bg-black/[0.03] active:bg-black/[0.05] dark:hover:bg-white/[0.035]'
+                ? 'bg-[var(--linen-active)]/55'
+                : 'hover:bg-[var(--binder-hover)] active:bg-[var(--binder-active)]'
       }`}
     >
       {isDropBefore && (
         <span
           aria-hidden="true"
           data-testid="sheet-drop-indicator-before"
-          className="pointer-events-none absolute inset-x-2 -top-[1px] z-20 h-[2px] rounded-full bg-[var(--accent)]"
+          className="pointer-events-none absolute inset-x-0 -top-[1px] z-20 h-[2px] bg-[var(--accent)]"
         />
       )}
       {isDropAfter && (
         <span
           aria-hidden="true"
           data-testid="sheet-drop-indicator-after"
-          className="pointer-events-none absolute inset-x-2 -bottom-[1px] z-20 h-[2px] rounded-full bg-[var(--accent)]"
+          className="pointer-events-none absolute inset-x-0 -bottom-[1px] z-20 h-[2px] bg-[var(--accent)]"
         />
       )}
 
-      {/* Ulysses-style minimal left accent indicator */}
+      {/* Flush-left 3px Mint Accent Bar */}
       {(isActive || isSecondarySplit) && (
         <span
           aria-hidden="true"
-          className={`absolute bottom-3 left-1 top-3 w-[3px] rounded-full ${
+          className={`absolute inset-y-0 left-0 w-[3px] ${
             isActive ? 'bg-[var(--accent)]' : 'bg-[var(--accent)]/45'
           }`}
         />
       )}
 
-      <div className="mt-0.5 shrink-0 text-[var(--text-muted)]">
-        {isFolder ? (
-          <Folder className="h-4 w-4 text-[var(--accent)]/85" />
-        ) : (
-          <FileText
-            className={`h-4 w-4 ${
-              isActive || isSecondarySplit
-                ? 'text-[var(--accent)]'
-                : 'text-[var(--text-muted)]'
-            }`}
-          />
-        )}
-      </div>
-
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline justify-between gap-2">
-          <h3
-            className={`truncate text-[14.5px] leading-snug ${
-              isActive
-                ? 'font-semibold text-[var(--text-primary)]'
-                : 'font-medium text-[var(--text-primary)]'
-            }`}
-          >
-            {item.title || t.common.untitled}
+      {/* Top Row: Title + Date / More Actions */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {isFolder && (
+            <Folder
+              className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+              strokeWidth={1.6}
+            />
+          )}
+          <h3 className="min-w-0 truncate text-[14.5px] font-medium leading-snug tracking-[-0.005em] text-[var(--text-primary)]">
+            {displayTitle}
           </h3>
         </div>
 
-        <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-          {preview}
-        </p>
-
-        <p className="mt-1.5 text-[11px] tabular-nums text-[var(--text-muted)]">
-          {subLabel}
-          {t.common.formatCharCount(charCount)}
-        </p>
+        <div className="relative flex shrink-0 items-center">
+          {dateLabel && (
+            <span className="hidden text-[11px] text-[var(--text-muted)] transition-opacity md:inline md:group-hover:opacity-0">
+              {dateLabel}
+            </span>
+          )}
+          <button
+            type="button"
+            aria-label={t.sheets.moreMenuAria(displayTitle)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenActions();
+            }}
+            className="-my-1.5 -mr-2 flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-all hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)] md:absolute md:right-0 md:min-h-[30px] md:min-w-[30px] md:opacity-0 md:group-hover:opacity-100"
+          >
+            <MoreHorizontal className="h-4 w-4" strokeWidth={1.6} />
+          </button>
+        </div>
       </div>
 
-      {/* Right-side More Menu button with >= 44x44px hit target */}
-      <button
-        type="button"
-        aria-label={t.sheets.moreMenuAria(item.title || t.common.untitled)}
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpenActions();
-        }}
-        className="-mr-2 -mt-1 flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition-colors hover:bg-black/[0.05] hover:text-[var(--text-primary)] md:opacity-0 md:group-hover:opacity-100 dark:hover:bg-white/[0.06]"
-      >
-        <MoreHorizontal className="h-4 w-4" />
-      </button>
+      {/* 2-Line Excerpt */}
+      <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-[var(--text-secondary)]">
+        {preview}
+      </p>
+
+      {/* Bottom Monospace Character Count */}
+      <div className="mt-2 flex items-center justify-between gap-2 text-[11px] tabular-nums text-[var(--text-muted)]">
+        <span>
+          {subLabel}
+          {t.common.formatCharCount(charCount)}
+        </span>
+        {dateLabel && <span className="md:hidden">{dateLabel}</span>}
+      </div>
     </div>
   );
 };
 
 export const SheetListPane: React.FC = () => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const binder = useScrivStore((s) => s.binder);
   const documents = useScrivStore((s) => s.documents);
   const storageKind = useScrivStore((s) => s.storageKind);
@@ -243,12 +294,48 @@ export const SheetListPane: React.FC = () => {
   const [renameItem, setRenameItem] = useState<BinderItem | null>(null);
   const [moveTargetItem, setMoveTargetItem] = useState<BinderItem | null>(null);
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
+  const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
   const [includeTrashInSearch, setIncludeTrashInSearch] = useState(false);
   const [canUseSplitView, setCanUseSplitView] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const addMenuContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setIsAddMenuOpen(false);
+  }, [selectedFolderId]);
+
+  useEffect(() => {
+    if (!isAddMenuOpen) return;
+
+    const handleOutsidePointer = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (
+        addMenuContainerRef.current &&
+        target &&
+        !addMenuContainerRef.current.contains(target)
+      ) {
+        setIsAddMenuOpen(false);
+      }
+    };
+
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsAddMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsidePointer);
+    document.addEventListener('touchstart', handleOutsidePointer);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsidePointer);
+      document.removeEventListener('touchstart', handleOutsidePointer);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isAddMenuOpen]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -294,13 +381,24 @@ export const SheetListPane: React.FC = () => {
   const viewingTrash = currentFolder
     ? isInsideTrash(binder, currentFolder.uuid)
     : false;
+  const canManageCurrentFolder = Boolean(
+    currentFolder && !isSystemRootFolder(currentFolder.type)
+  );
+
+  const folderStats = useMemo(
+    () =>
+      currentFolder
+        ? getFolderAggregateStats(currentFolder, documents)
+        : { sheetCount: 0, totalChars: 0 },
+    [currentFolder, documents]
+  );
 
   const formatFolderDisplayTitle = (folder: BinderItem | null): string => {
     if (!folder) return t.sheets.documentListTitle;
     if (!hasOpenProject && isSystemRootFolder(folder.type)) {
       return t.library.emptySystemFolderTitle(folder.type, folder.title);
     }
-    return folder.title;
+    return normalizeBinderTitle(folder.title, folder.type, locale);
   };
 
   const items = currentFolder?.children ?? [];
@@ -357,17 +455,17 @@ export const SheetListPane: React.FC = () => {
 
   return (
     <section className="flex h-full w-full flex-col bg-[var(--surface-sheets)] text-[var(--text-primary)]">
-      {/* Top Folder Header */}
-      <div className="shrink-0 px-4 pb-2 pt-3.5 md:pt-4">
-        <div className="flex items-center gap-1">
+      {/* Top Linen Folder Header */}
+      <header className="shrink-0 border-b border-[var(--divider)] px-4 pb-3 pt-4 md:pt-5">
+        <div className="flex items-center gap-1.5">
           {/* Mobile Back to Pane 1 (Library) button */}
           <button
             type="button"
             onClick={() => setMobilePane('library')}
             aria-label={t.sheets.openLibraryAria}
-            className="-ml-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-black/[0.04] md:hidden dark:hover:bg-white/[0.05]"
+            className="-ml-1.5 flex min-h-[40px] min-w-[36px] items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--binder-hover)] md:hidden"
           >
-            <ChevronLeft className="h-5 w-5" />
+            <ChevronLeft className="h-5 w-5" strokeWidth={1.6} />
           </button>
 
           <div className="min-w-0 flex-1">
@@ -375,65 +473,197 @@ export const SheetListPane: React.FC = () => {
               <button
                 type="button"
                 onClick={() => selectFolder(parentFolder.uuid, false)}
-                className="mb-0.5 inline-flex min-h-[32px] items-center gap-1 rounded-md px-1 text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
+                className="mb-0.5 inline-flex items-center gap-1 rounded px-0.5 text-[11.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--accent)]"
               >
-                <CornerLeftUp className="h-3 w-3" />
+                <CornerLeftUp className="h-3 w-3" strokeWidth={1.6} />
                 <span className="truncate">
                   {formatFolderDisplayTitle(parentFolder)}
                 </span>
               </button>
             )}
-            <h2 className="truncate px-1 text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
+            <h2 className="truncate text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
               {formatFolderDisplayTitle(currentFolder)}
             </h2>
           </div>
-
-          {/* Current non-system folder actions (allows managing custom root folders as well) */}
-          {currentFolder && !isSystemRootFolder(currentFolder.type) && (
-            <button
-              type="button"
-              aria-label={t.sheets.currentFolderActionsAria}
-              title={t.sheets.currentFolderActionsAria}
-              onClick={() => setActionItem(currentFolder)}
-              className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition-colors hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
-          )}
-
-          {/* Project-wide Integrated Search Toggle Button */}
-          <button
-            type="button"
-            data-testid="toggle-project-search-btn"
-            aria-label={t.sheets.searchProjectAria}
-            title={t.sheets.searchProjectTitle}
-            onClick={() => setProjectSearchOpen(!isProjectSearchOpen)}
-            className={`flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl transition-colors ${
-              isProjectSearchOpen
-                ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
-                : 'text-[var(--text-secondary)] hover:bg-black/[0.04] hover:text-[var(--text-primary)] dark:hover:bg-white/[0.05]'
-            }`}
-          >
-            <Search className="h-4 w-4" />
-          </button>
 
           {currentFolder?.type === 'TrashFolder' && items.length > 0 && (
             <button
               type="button"
               onClick={emptyTrash}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-500/10 dark:text-rose-400"
+              className="flex min-h-[36px] items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-500/10 md:min-h-[30px] dark:text-rose-400"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
               <span>{t.sheets.emptyTrashButton}</span>
             </button>
           )}
+
+          {/* Single [+] Button with Unified Dropdown Menu (새 텍스트 / 새 폴더 + 현재 폴더 관리) */}
+          {(!viewingTrash || canManageCurrentFolder) && (
+            <div ref={addMenuContainerRef} className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="sheet-list-add-menu-btn"
+                aria-label={t.sheets.addMenuAria}
+                title={t.sheets.addMenuTitle}
+                aria-haspopup="menu"
+                aria-expanded={isAddMenuOpen}
+                onClick={() => setIsAddMenuOpen((prev) => !prev)}
+                className={`flex min-h-[36px] min-w-[34px] items-center justify-center rounded-md transition-colors md:min-h-[30px] md:min-w-[30px] ${
+                  isAddMenuOpen
+                    ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {viewingTrash ? (
+                  <MoreHorizontal className="h-4 w-4" strokeWidth={1.6} />
+                ) : (
+                  <Plus className="h-4 w-4" strokeWidth={1.7} />
+                )}
+              </button>
+
+              {isAddMenuOpen && (
+                <div
+                  role="menu"
+                  data-testid="sheet-list-add-menu"
+                  className="absolute right-0 top-full z-30 mt-1.5 min-w-[168px] origin-top-right rounded-lg border border-[var(--divider)] bg-[var(--surface-editor)] p-1 shadow-lg"
+                >
+                  {!viewingTrash && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="sheet-list-add-text-item"
+                        onClick={() => {
+                          setIsAddMenuOpen(false);
+                          handleCreateSheet();
+                        }}
+                        className="flex min-h-[36px] w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--binder-hover)] md:min-h-[32px]"
+                      >
+                        <FilePlus2
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                          strokeWidth={1.6}
+                        />
+                        <span>{t.sheets.newTextMenuItem}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="sheet-list-add-folder-item"
+                        onClick={() => {
+                          setIsAddMenuOpen(false);
+                          setIsNewFolderOpen(true);
+                        }}
+                        className="flex min-h-[36px] w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--binder-hover)] md:min-h-[32px]"
+                      >
+                        <FolderPlus
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                          strokeWidth={1.6}
+                        />
+                        <span>{t.sheets.newFolderMenuItem}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {canManageCurrentFolder && currentFolder && (
+                    <>
+                      {!viewingTrash && (
+                        <div className="my-1 h-px bg-[var(--divider)]" />
+                      )}
+
+                      {viewingTrash && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="sheet-list-restore-folder-item"
+                          onClick={() => {
+                            setIsAddMenuOpen(false);
+                            restoreBinderItemFromTrash(currentFolder.uuid);
+                          }}
+                          className="flex min-h-[36px] w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--selection-bg)] md:min-h-[32px]"
+                        >
+                          <RotateCcw
+                            className="h-3.5 w-3.5 shrink-0"
+                            strokeWidth={1.6}
+                          />
+                          <span>{t.itemAction.restoreToDraft}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="sheet-list-rename-folder-item"
+                        onClick={() => {
+                          setIsAddMenuOpen(false);
+                          setRenameItem(currentFolder);
+                        }}
+                        className="flex min-h-[36px] w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--binder-hover)] md:min-h-[32px]"
+                      >
+                        <Pencil
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]"
+                          strokeWidth={1.6}
+                        />
+                        <span>{t.sheets.renameCurrentFolderMenuItem}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="sheet-list-move-folder-item"
+                        onClick={() => {
+                          setIsAddMenuOpen(false);
+                          setMoveTargetItem(currentFolder);
+                        }}
+                        className="flex min-h-[36px] w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--binder-hover)] md:min-h-[32px]"
+                      >
+                        <FolderInput
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]"
+                          strokeWidth={1.6}
+                        />
+                        <span>
+                          {viewingTrash
+                            ? t.itemAction.restoreToFolder
+                            : t.sheets.moveCurrentFolderMenuItem}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="sheet-list-trash-folder-item"
+                        onClick={() => {
+                          setIsAddMenuOpen(false);
+                          deleteBinderItem(currentFolder.uuid);
+                        }}
+                        className="flex min-h-[36px] w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-500/10 md:min-h-[32px] dark:text-rose-400"
+                      >
+                        <Trash2
+                          className="h-3.5 w-3.5 shrink-0"
+                          strokeWidth={1.6}
+                        />
+                        <span>
+                          {viewingTrash
+                            ? t.itemAction.deletePermanent
+                            : t.sheets.trashCurrentFolderMenuItem}
+                        </span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Expandable Project-wide Search Bar */}
+        {/* Sheet / Project Search Box + Aggregate Folder Stats */}
         {isProjectSearchOpen ? (
-          <div className="mt-2.5 space-y-2">
-            <div className="flex items-center gap-2 rounded-xl bg-black/[0.045] px-3 py-2 ring-1 ring-transparent transition focus-within:ring-[var(--accent)] dark:bg-white/[0.06]">
-              <Search className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <div className="mt-3 space-y-2">
+            <div className="flex items-center gap-2 rounded-md border border-[var(--divider)] bg-[var(--surface-editor)] px-2.5 py-1.5 transition focus-within:border-[var(--accent)] focus-within:ring-1 focus-within:ring-[var(--accent)]/35">
+              <Search
+                className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                strokeWidth={1.6}
+              />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -451,6 +681,7 @@ export const SheetListPane: React.FC = () => {
               />
               <button
                 type="button"
+                data-testid="toggle-project-search-btn"
                 aria-label={t.common.close}
                 onClick={() => {
                   if (projectSearchQuery) {
@@ -460,32 +691,32 @@ export const SheetListPane: React.FC = () => {
                     setProjectSearchOpen(false);
                   }
                 }}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-black/10 hover:text-[var(--text-primary)] dark:hover:bg-white/10"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] transition-colors hover:bg-[var(--binder-hover)] hover:text-[var(--text-primary)]"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3.5 w-3.5" strokeWidth={1.6} />
               </button>
             </div>
 
-            <div className="flex items-center justify-between px-1">
+            <div className="flex items-center justify-between px-0.5">
               <button
                 type="button"
                 role="switch"
                 aria-checked={includeTrashInSearch}
                 onClick={() => setIncludeTrashInSearch((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
                   includeTrashInSearch
                     ? 'bg-[var(--selection-bg)] text-[var(--accent)]'
-                    : 'text-[var(--text-muted)] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--binder-hover)]'
                 }`}
               >
-                <Trash2 className="h-3 w-3" />
+                <Trash2 className="h-3 w-3" strokeWidth={1.6} />
                 <span>{t.sheets.includeTrashLabel}</span>
               </button>
 
               {isSearchingWithQuery && (
                 <span
                   data-testid="project-search-result-count"
-                  className="text-[11px] font-medium tabular-nums text-[var(--text-muted)]"
+                  className="text-[11px] tabular-nums text-[var(--text-muted)]"
                 >
                   {t.sheets.searchResultCount(searchResults.length)}
                 </span>
@@ -493,47 +724,38 @@ export const SheetListPane: React.FC = () => {
             </div>
           </div>
         ) : (
-          /* Action Toolbar: [+ 새 텍스트] & [+ 새 폴더] */
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <>
             <button
               type="button"
-              disabled={viewingTrash}
-              onClick={handleCreateSheet}
-              title={
-                viewingTrash
-                  ? t.sheets.cannotAddTextInTrash
-                  : t.sheets.addNewTextTitle
-              }
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-black/[0.04] px-3 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.07] active:bg-black/[0.1] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
+              data-testid="toggle-project-search-btn"
+              aria-label={t.sheets.searchProjectAria}
+              title={t.sheets.searchProjectTitle}
+              onClick={() => {
+                setIsAddMenuOpen(false);
+                setProjectSearchOpen(true);
+              }}
+              className="mt-3 flex w-full items-center gap-2 rounded-md border border-[var(--divider)] bg-[var(--surface-editor)] px-2.5 py-1.5 text-left text-[13px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-secondary)]"
             >
-              <FilePlus2 className="h-4 w-4 text-[var(--accent)]" />
-              <span>{t.sheets.newTextButton}</span>
+              <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+              <span className="truncate">{t.sheets.searchTriggerPlaceholder}</span>
             </button>
 
-            <button
-              type="button"
-              disabled={viewingTrash}
-              onClick={() => setIsNewFolderOpen(true)}
-              title={
-                viewingTrash
-                  ? t.sheets.cannotAddFolderInTrash
-                  : t.sheets.addNewFolderTitle
-              }
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-black/[0.04] px-3 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-black/[0.07] active:bg-black/[0.1] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white/[0.05] dark:hover:bg-white/[0.09]"
-            >
-              <FolderPlus className="h-4 w-4 text-[var(--accent)]" />
-              <span>{t.sheets.newFolderButton}</span>
-            </button>
-          </div>
+            <p className="mt-2 text-[11px] tabular-nums text-[var(--text-muted)]">
+              {t.sheets.folderSummary(
+                folderStats.sheetCount,
+                folderStats.totalChars
+              )}
+            </p>
+          </>
         )}
-      </div>
+      </header>
 
       {/* Sheet & Subfolder List OR Integrated Search Results */}
       <div
         ref={(el) => {
           containerRef.current = el;
         }}
-        className="flex-1 overflow-y-auto px-2.5 pb-8 pt-2"
+        className="flex-1 overflow-y-auto pb-10 md:pb-4"
       >
         {isSearchingWithQuery ? (
           searchResults.length === 0 ? (
@@ -543,10 +765,7 @@ export const SheetListPane: React.FC = () => {
               </p>
             </div>
           ) : (
-            <div
-              data-testid="project-search-results"
-              className="divide-y divide-[var(--divider)]"
-            >
+            <div data-testid="project-search-results">
               {searchResults.map((res) => {
                 const isSelected = res.uuid === selectedSheetId;
                 return (
@@ -555,12 +774,19 @@ export const SheetListPane: React.FC = () => {
                     type="button"
                     data-testid={`project-search-hit-${res.uuid}`}
                     onClick={() => handleSelectSearchResult(res)}
-                    className={`group relative flex w-full flex-col items-start rounded-xl px-4 py-3 text-left transition-colors ${
+                    className={`group relative flex w-full flex-col items-start border-b border-[var(--divider-subtle)] px-4 py-3.5 text-left transition-colors ${
                       isSelected
-                        ? 'bg-[var(--selection-bg)]'
-                        : 'hover:bg-black/[0.03] active:bg-black/[0.05] dark:hover:bg-white/[0.035]'
+                        ? 'bg-[var(--linen-active)]'
+                        : 'hover:bg-[var(--binder-hover)] active:bg-[var(--binder-active)]'
                     }`}
                   >
+                    {isSelected && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-0 left-0 w-[3px] bg-[var(--accent)]"
+                      />
+                    )}
+
                     {/* Folder Breadcrumb + Trash indicator */}
                     <div className="mb-1 flex w-full items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
                       <span className="truncate">
@@ -576,35 +802,41 @@ export const SheetListPane: React.FC = () => {
                     {/* Title */}
                     <div className="flex w-full items-center gap-2">
                       {res.itemType === 'Text' ? (
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                        <FileText
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                          strokeWidth={1.6}
+                        />
                       ) : (
-                        <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                        <Folder
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                          strokeWidth={1.6}
+                        />
                       )}
-                      <span className="truncate text-[14px] font-semibold text-[var(--text-primary)]">
+                      <span className="truncate text-[14.5px] font-medium text-[var(--text-primary)]">
                         {res.title || t.common.untitled}
                       </span>
                     </div>
 
                     {/* Context Snippet with highlighted match */}
-                    <p className="mt-1.5 line-clamp-2 text-[12px] leading-relaxed text-[var(--text-secondary)]">
+                    <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-snug text-[var(--text-secondary)]">
                       <span>{res.snippet.prefix}</span>
-                      <mark className="rounded bg-[var(--selection-bg)] px-0.5 font-semibold text-[var(--accent)]">
+                      <mark className="rounded-sm bg-[var(--selection-bg)] px-0.5 font-medium text-[var(--accent)]">
                         {res.snippet.match}
                       </mark>
                       <span>{res.snippet.suffix}</span>
                     </p>
 
                     {/* Field Badges & Match Count */}
-                    <div className="mt-2 flex flex-wrap items-center gap-1">
+                    <div className="mt-2 flex w-full flex-wrap items-center gap-1">
                       {res.matchedFields.map((f) => (
                         <span
                           key={f}
-                          className="rounded-md bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] dark:bg-white/[0.07]"
+                          className="rounded border border-[var(--divider)] bg-[var(--surface-editor)] px-1.5 py-px text-[10px] font-medium text-[var(--text-secondary)]"
                         >
                           {formatFieldBadge(f)}
                         </span>
                       ))}
-                      <span className="ml-auto text-[10px] tabular-nums text-[var(--text-muted)]">
+                      <span className="ml-auto text-[10.5px] tabular-nums text-[var(--text-muted)]">
                         {t.sheets.matchCountBadge(res.totalMatches)}
                       </span>
                     </div>
@@ -615,19 +847,19 @@ export const SheetListPane: React.FC = () => {
           )
         ) : items.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-            <p className="text-sm font-medium text-[var(--text-secondary)]">
+            <p className="text-[14.5px] font-medium text-[var(--text-secondary)]">
               {viewingTrash
                 ? t.sheets.trashIsEmpty
                 : t.sheets.noDocumentsInFolder}
             </p>
             {!viewingTrash && (
-              <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
                 {t.sheets.emptyFolderGuide}
               </p>
             )}
           </div>
         ) : (
-          <div className="divide-y divide-[var(--divider)]">
+          <div>
             {items.map((item) => (
               <SheetRow
                 key={item.uuid}
@@ -666,9 +898,12 @@ export const SheetListPane: React.FC = () => {
             left: `${dragState.clientX + 12}px`,
             top: `${dragState.clientY - 18}px`,
           }}
-          className="pointer-events-none fixed z-50 flex max-w-[220px] items-center gap-2 rounded-xl bg-[var(--surface-editor)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-lg ring-1 ring-[var(--accent)]/50"
+          className="pointer-events-none fixed z-50 flex max-w-[220px] items-center gap-2 rounded-md bg-[var(--surface-editor)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] shadow-lg ring-1 ring-[var(--accent)]/50"
         >
-          <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <FileText
+            className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+            strokeWidth={1.6}
+          />
           <span className="truncate">{dragState.label}</span>
         </div>
       )}
@@ -707,7 +942,11 @@ export const SheetListPane: React.FC = () => {
       {/* Rename Modal */}
       <TextPromptDialog
         open={Boolean(renameItem)}
-        title={t.sheets.renameItemTitle}
+        title={
+          renameItem && renameItem.type !== 'Text'
+            ? t.library.renameFolderTitle
+            : t.sheets.renameItemTitle
+        }
         initialValue={renameItem?.title ?? ''}
         confirmLabel={t.common.save}
         onClose={() => setRenameItem(null)}

@@ -34,7 +34,7 @@ export function isValidHexColor(input: string): boolean {
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const clean = normalizeHexColor(hex, '#FBFBF9').slice(1);
+  const clean = normalizeHexColor(hex, '#FFFFFF').slice(1);
   return {
     r: parseInt(clean.slice(0, 2), 16),
     g: parseInt(clean.slice(2, 4), 16),
@@ -77,17 +77,19 @@ export function derivePaneSurfaces(backgroundColor: string): {
   librarySurface: string;
   dark: boolean;
 } {
-  const bgHex = normalizeHexColor(backgroundColor, '#FBFBF9');
+  const bgHex = normalizeHexColor(backgroundColor, '#FFFFFF');
   const dark = isDarkHexColor(bgHex);
   const bgRgb = hexToRgb(bgHex);
   const shadeTarget = { r: 0, g: 0, b: 0 };
 
+  // Pure zero-chroma neutral hierarchy matching Folio:
+  // #FFFFFF (paper) -> #F8F8F8 (linen) -> #F3F3F3 (sidebar)
   const sheetsSurface = dark
-    ? mixRgb(bgRgb, shadeTarget, 0.16)
-    : mixRgb(bgRgb, shadeTarget, 0.022);
+    ? mixRgb(bgRgb, shadeTarget, 0.18)
+    : mixRgb(bgRgb, shadeTarget, 0.0275);
   const librarySurface = dark
-    ? mixRgb(bgRgb, shadeTarget, 0.3)
-    : mixRgb(bgRgb, shadeTarget, 0.048);
+    ? mixRgb(bgRgb, shadeTarget, 0.34)
+    : mixRgb(bgRgb, shadeTarget, 0.047);
 
   return {
     editorSurface: bgHex,
@@ -107,7 +109,7 @@ export function syncAndroidSystemBars(
 ): void {
   const normalized = normalizeHexColor(
     surfaceHex,
-    isDarkTheme ? '#1B1C1F' : '#FBFBF9'
+    isDarkTheme ? '#1B1C1F' : '#FFFFFF'
   );
 
   if (typeof document !== 'undefined' && document.head) {
@@ -152,7 +154,7 @@ export function syncMobilePaneSystemBars(
 
 /**
  * Applies all Step 3 Theme & Typography CSS Custom Properties to `document.documentElement`
- * so the Editor and Ulysses 3-pane chrome update in real time.
+ * so the Editor and 3-pane workspace chrome update in real time.
  */
 export function applyThemeCssVariables(
   config: TypographyThemeConfig,
@@ -163,18 +165,32 @@ export function applyThemeCssVariables(
   const root = document.documentElement;
   const { editorSurface: bgHex, sheetsSurface, librarySurface, dark } =
     derivePaneSurfaces(config.backgroundColor);
-  const textHex = normalizeHexColor(config.textColor, '#1D1E20');
+  const textHex = normalizeHexColor(config.textColor, '#202020');
   const accentHex = normalizeHexColor(config.accentColor, '#6DBBCA');
   const fontFamilyCss = resolveFontFamilyCss(config.fontId, customFonts);
 
   const bgRgb = hexToRgb(bgHex);
+  const sheetsRgb = hexToRgb(sheetsSurface);
   const textRgb = hexToRgb(textHex);
   const accentRgb = hexToRgb(accentHex);
 
-  const secondaryText = mixRgb(textRgb, bgRgb, 0.34);
-  const mutedText = mixRgb(textRgb, bgRgb, 0.54);
+  const secondaryText = mixRgb(textRgb, bgRgb, 0.24);
+  const mutedText = mixRgb(textRgb, bgRgb, 0.404);
+  const linenActive = mixRgb(sheetsRgb, accentRgb, dark ? 0.16 : 0.11);
+  const surfaceMuted = dark
+    ? mixRgb(bgRgb, { r: 255, g: 255, b: 255 }, 0.045)
+    : mixRgb(bgRgb, { r: 0, g: 0, b: 0 }, 0.063);
+  const dividerColor = dark
+    ? 'rgba(255, 255, 255, 0.09)'
+    : mixRgb(bgRgb, { r: 0, g: 0, b: 0 }, 0.122);
+  const dividerSubtleColor = dark
+    ? 'rgba(255, 255, 255, 0.055)'
+    : mixRgb(bgRgb, { r: 0, g: 0, b: 0 }, 0.075);
+  const sidebarBorderColor = dark
+    ? 'rgba(255, 255, 255, 0.08)'
+    : mixRgb(bgRgb, { r: 0, g: 0, b: 0 }, 0.137);
 
-  // Core Editor CSS Custom Properties (Section 3 & 5 of direction/3.md)
+  // Core Editor CSS Custom Properties
   root.style.setProperty('--editor-bg', bgHex);
   root.style.setProperty('--editor-text', textHex);
   root.style.setProperty('--editor-accent', accentHex);
@@ -185,21 +201,33 @@ export function applyThemeCssVariables(
   root.style.setProperty('--text-indent', `${config.textIndent}em`);
   root.style.setProperty('--editor-padding-x', `${config.editorPaddingX}px`);
 
-  // Harmonized 3-Pane Workspace Tokens
+  // Harmonized 3-Pane Workspace Tokens (Zero-Chroma Neutral Grays + Mint Accent)
   root.style.setProperty('--surface-editor', bgHex);
   root.style.setProperty('--surface-sheets', sheetsSurface);
   root.style.setProperty('--surface-library', librarySurface);
+  root.style.setProperty('--surface-muted', surfaceMuted);
+  root.style.setProperty('--linen-active', linenActive);
   root.style.setProperty('--text-primary', textHex);
   root.style.setProperty('--text-secondary', secondaryText);
   root.style.setProperty('--text-muted', mutedText);
   root.style.setProperty('--accent', accentHex);
+  root.style.setProperty('--divider', dividerColor);
+  root.style.setProperty('--divider-subtle', dividerSubtleColor);
   root.style.setProperty(
-    '--divider',
-    dark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.06)'
+    '--binder-active',
+    dark ? 'rgba(255, 255, 255, 0.085)' : 'rgba(0, 0, 0, 0.065)'
+  );
+  root.style.setProperty(
+    '--binder-hover',
+    dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)'
+  );
+  root.style.setProperty(
+    '--shadow-inset-binder',
+    `inset -1px 0 0 ${sidebarBorderColor}`
   );
   root.style.setProperty(
     '--selection-bg',
-    `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, ${dark ? 0.22 : 0.12})`
+    `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, ${dark ? 0.22 : 0.13})`
   );
 
   if (dark) {

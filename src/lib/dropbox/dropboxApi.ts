@@ -11,11 +11,14 @@ import {
   RawScrivenerDocFiles,
 } from '../../data/mockScrivenerProject';
 import {
+  assertSafeScrivenerUuid,
   decodeRtf,
   decodeRtfToPlainText,
   encodePlainTextToRtf,
+  isValidScrivenerUuid,
   parseScrivx,
 } from '../scrivener';
+import { sanitizeUpstreamApiError } from '../security/credentialVault';
 import { resolvePlatformFetch } from '../drive/googleAuth';
 import {
   formatBackupTimestamp,
@@ -94,6 +97,18 @@ export function parseDropboxApiResultHeader(
   }
 }
 
+function assertNoTraversalSegments(normalizedPath: string): void {
+  if (!normalizedPath) return;
+  const parts = normalizedPath.split('/').filter(Boolean);
+  for (const seg of parts) {
+    if (seg === '.' || seg === '..' || /[\u0000-\u001F]/.test(seg)) {
+      throw new Error(
+        `보안상 허용되지 않는 Dropbox 경로 세그먼트가 감지되었습니다: "${seg}"`
+      );
+    }
+  }
+}
+
 /**
  * Normalizes a Dropbox path for `files/list_folder` where root MUST be `""` (empty string)
  * and non-root paths start with `/` without a trailing slash.
@@ -104,7 +119,9 @@ export function normalizeDropboxListFolderPath(path: string): string {
     return '';
   }
   const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  return withLeading.replace(/\/+$/, '');
+  const normalized = withLeading.replace(/\/+$/, '');
+  assertNoTraversalSegments(normalized);
+  return normalized;
 }
 
 /**
@@ -119,7 +136,9 @@ export function joinDropboxPath(...segments: string[]): string {
   const cleaned = segments
     .map((seg) => seg.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''))
     .filter((seg) => seg.length > 0);
-  return cleaned.length === 0 ? '' : `/${cleaned.join('/')}`;
+  const joined = cleaned.length === 0 ? '' : `/${cleaned.join('/')}`;
+  assertNoTraversalSegments(joined);
+  return joined;
 }
 
 function isDropboxPathNotFoundError(status: number, bodyText: string): boolean {
@@ -193,7 +212,11 @@ export class DropboxApiClient {
         return [];
       }
       throw new Error(
-        `Dropbox list_folder 오류 (${first.status}): ${first.text}`
+        sanitizeUpstreamApiError(
+          first.status,
+          first.text,
+          'Dropbox 폴더 목록 조회 실패'
+        )
       );
     }
 
@@ -208,7 +231,11 @@ export class DropboxApiClient {
       );
       if (!next.ok) {
         throw new Error(
-          `Dropbox list_folder/continue 오류 (${next.status}): ${next.text}`
+          sanitizeUpstreamApiError(
+            next.status,
+            next.text,
+            'Dropbox 폴더 페이지 조회 실패'
+          )
         );
       }
       page = next.json();
@@ -313,7 +340,11 @@ export class DropboxApiClient {
         if (existing) return existing;
       }
       throw new Error(
-        `Dropbox 폴더 생성 오류 (${res.status}): ${res.text}`
+        sanitizeUpstreamApiError(
+          res.status,
+          res.text,
+          'Dropbox 폴더 생성 실패'
+        )
       );
     }
 
@@ -339,7 +370,11 @@ export class DropboxApiClient {
     );
     if (!res.ok) {
       throw new Error(
-        `Dropbox get_metadata 오류 (${res.status}): ${res.text}`
+        sanitizeUpstreamApiError(
+          res.status,
+          res.text,
+          'Dropbox 메타데이터 조회 실패'
+        )
       );
     }
     return res.json();
@@ -359,7 +394,11 @@ export class DropboxApiClient {
         return null;
       }
       throw new Error(
-        `Dropbox get_metadata 오류 (${res.status}): ${res.text}`
+        sanitizeUpstreamApiError(
+          res.status,
+          res.text,
+          'Dropbox 메타데이터 조회 실패'
+        )
       );
     }
     return res.json();
@@ -389,7 +428,11 @@ export class DropboxApiClient {
     if (!res.ok) {
       const errText = await res.text();
       throw new Error(
-        `Dropbox 파일 다운로드 오류 (${res.status}): ${errText}`
+        sanitizeUpstreamApiError(
+          res.status,
+          errText,
+          'Dropbox 파일 다운로드 실패'
+        )
       );
     }
 
@@ -427,7 +470,11 @@ export class DropboxApiClient {
         return null;
       }
       throw new Error(
-        `Dropbox 파일 다운로드 오류 (${res.status}): ${errText}`
+        sanitizeUpstreamApiError(
+          res.status,
+          errText,
+          'Dropbox 파일 다운로드 실패'
+        )
       );
     }
 
@@ -472,7 +519,9 @@ export class DropboxApiClient {
 
     if (!res.ok) {
       const errText = await res.text();
-      throw new Error(`Dropbox 파일 업로드 오류 (${res.status}): ${errText}`);
+      throw new Error(
+        sanitizeUpstreamApiError(res.status, errText, 'Dropbox 파일 업로드 실패')
+      );
     }
 
     return (await res.json()) as DropboxMetadataEntry;
@@ -495,7 +544,9 @@ export class DropboxApiClient {
     );
 
     if (!res.ok) {
-      throw new Error(`Dropbox copy_v2 백업 오류 (${res.status}): ${res.text}`);
+      throw new Error(
+        sanitizeUpstreamApiError(res.status, res.text, 'Dropbox 백업 복사 실패')
+      );
     }
 
     return res.json().metadata;
@@ -503,15 +554,26 @@ export class DropboxApiClient {
 
   /**
    * Permanently deletes a file or folder on Dropbox via `https://api.dropboxapi.com/2/files/delete_v2`.
-   * Ignores `path_lookup/not_found` so deleting already-removed UUID folders is idempotent.
+   * Ignores `path_lookup/not_found` so deleting already-removed UUID folders is idempotent,
+   * and refuses root/shallow deletions.
    */
   async deletePath(path: string): Promise<void> {
+    const normalized = normalizeDropboxItemPath(path);
+    const segments = normalized.split('/').filter(Boolean);
+    if (segments.length < 2) {
+      throw new Error(
+        `보안상 Dropbox 루트 또는 최상위 폴더는 삭제할 수 없습니다: "${normalized}"`
+      );
+    }
+
     const res = await this.rpcPost<unknown>(DROPBOX_DELETE_V2_URL, {
-      path: normalizeDropboxItemPath(path),
+      path: normalized,
     });
 
     if (!res.ok && !isDropboxPathNotFoundError(res.status, res.text)) {
-      throw new Error(`Dropbox delete_v2 오류 (${res.status}): ${res.text}`);
+      throw new Error(
+        sanitizeUpstreamApiError(res.status, res.text, 'Dropbox 항목 삭제 실패')
+      );
     }
   }
 }
@@ -578,7 +640,7 @@ function collectBinderTextUuids(items: BinderItem[]): string[] {
   const walk = (nodes: BinderItem[]) => {
     for (const node of nodes) {
       if (node.type === 'Text') {
-        result.push(node.uuid.toUpperCase());
+        result.push(assertSafeScrivenerUuid(node.uuid));
       }
       if (node.children.length > 0) {
         walk(node.children);
@@ -677,7 +739,8 @@ export async function openScrivProjectFromDropbox(
     const parts = relative.split('/').filter(Boolean);
     if (parts.length === 0) continue;
 
-    const uuidKey = parts[0].toUpperCase();
+    if (!isValidScrivenerUuid(parts[0])) continue;
+    const uuidKey = assertSafeScrivenerUuid(parts[0]);
     const uuidFolderPath = joinDropboxPath(dataFolderPath, uuidKey);
     if (!dataFilesByUuid[uuidKey]) {
       dataFilesByUuid[uuidKey] = {
@@ -704,7 +767,10 @@ export async function openScrivProjectFromDropbox(
   }
 
   const allUuids = Array.from(
-    new Set([...textUuids, ...Object.keys(dataFilesByUuid)])
+    new Set([
+      ...textUuids,
+      ...Object.keys(dataFilesByUuid).map(assertSafeScrivenerUuid),
+    ])
   );
 
   const documents: Record<string, DocumentData> = {};

@@ -684,7 +684,7 @@ describe('Step 8: Dropbox API v2 Integration & Multi-Cloud Storage Expansion', (
     // Simulate PC Scrivener modifying the same content.rtf on Dropbox with a newer server_modified
     cloud.putFile(
       `${projectRoot}/Files/Data/${sheetUuid}/content.rtf`,
-      encodePlainTextToRtf('Windows PC 스크리브너에서 동시에 수정된 원고입니다.'),
+      encodePlainTextToRtf('Windows PC에서 동시에 수정된 원고입니다.'),
       '2026-11-01T15:00:00Z'
     );
 
@@ -719,7 +719,7 @@ describe('Step 8: Dropbox API v2 Integration & Multi-Cloud Storage Expansion', (
     const forkedUuid = useScrivStore.getState().selectedSheetId!;
     expect(forkedUuid).not.toBe(sheetUuid);
     expect(useScrivStore.getState().documents[sheetUuid].content).toBe(
-      'Windows PC 스크리브너에서 동시에 수정된 원고입니다.'
+      'Windows PC에서 동시에 수정된 원고입니다.'
     );
     expect(useScrivStore.getState().documents[forkedUuid].content).toBe(
       '모바일에서 집필한 소중한 새 문장입니다.'
@@ -822,13 +822,14 @@ describe('Step 8: Dropbox API v2 Integration & Multi-Cloud Storage Expansion', (
       container.querySelector('[data-testid="launcher-card-local"]')
     ).not.toBeNull();
 
-    // 2. Verify Mode 1 Badge: [Google Drive]
-    const pillGdrive = container.querySelector(
-      '[data-testid="project-storage-pill"]'
+    // 2. Verify Mode 1 Badge ([Google Drive]) and ensure legacy project-storage-pill is removed
+    expect(
+      container.querySelector('[data-testid="project-storage-pill"]')
+    ).toBeNull();
+    const modeBadgeGdrive = container.querySelector(
+      '[data-testid="storage-mode-badge"]'
     );
-    expect(pillGdrive?.getAttribute('data-storage-kind')).toBe('gdrive');
-    expect(pillGdrive?.textContent).toBe('Google Drive');
-    expect(pillGdrive?.querySelector('svg')).not.toBeNull();
+    expect(modeBadgeGdrive?.getAttribute('data-storage-kind')).toBe('gdrive');
 
     // 3. Verify Mode 2 Badge: [Dropbox]
     saveDropboxAuthSession({
@@ -847,15 +848,12 @@ describe('Step 8: Dropbox API v2 Integration & Multi-Cloud Storage Expansion', (
       });
     });
 
-    const pillDropbox = container.querySelector(
-      '[data-testid="project-storage-pill"]'
-    );
+    expect(
+      container.querySelector('[data-testid="project-storage-pill"]')
+    ).toBeNull();
     const modeBadgeDropbox = container.querySelector(
       '[data-testid="storage-mode-badge"]'
     );
-    expect(pillDropbox?.getAttribute('data-storage-kind')).toBe('dropbox');
-    expect(pillDropbox?.textContent).toBe('Dropbox');
-    expect(pillDropbox?.querySelector('svg')).not.toBeNull();
     expect(modeBadgeDropbox?.getAttribute('data-storage-kind')).toBe('dropbox');
     expect(modeBadgeDropbox?.textContent).toContain('author@dropbox.com');
 
@@ -864,15 +862,12 @@ describe('Step 8: Dropbox API v2 Integration & Multi-Cloud Storage Expansion', (
       await useScrivStore.getState().openLocalFolderByPath(localRoot);
     });
 
-    const pillLocal = container.querySelector(
-      '[data-testid="project-storage-pill"]'
-    );
+    expect(
+      container.querySelector('[data-testid="project-storage-pill"]')
+    ).toBeNull();
     const modeBadgeLocal = container.querySelector(
       '[data-testid="storage-mode-badge"]'
     );
-    expect(pillLocal?.getAttribute('data-storage-kind')).toBe('local');
-    expect(pillLocal?.textContent).toBe('로컬 .scriv');
-    expect(pillLocal?.querySelector('svg')).not.toBeNull();
     expect(modeBadgeLocal?.getAttribute('data-storage-kind')).toBe('local');
     expect(modeBadgeLocal?.textContent).toContain('내 기기 로컬 모드');
 

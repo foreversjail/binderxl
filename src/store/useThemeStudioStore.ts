@@ -12,8 +12,8 @@ import {
 } from '../lib/fonts';
 
 export const ULYSSES_LIGHT_CONFIG: TypographyThemeConfig = {
-  backgroundColor: '#FBFBF9',
-  textColor: '#1D1E20',
+  backgroundColor: '#FFFFFF',
+  textColor: '#202020',
   accentColor: '#6DBBCA',
   fontId: 'pretendard',
   fontSize: 17,
@@ -253,7 +253,7 @@ export const useThemeStudioStore = create<ThemeStudioState>()(
     }),
     {
       name: 'binderxl-theme-studio-v1',
-      version: 2,
+      version: 3,
       migrate: (persistedState: unknown, version: number) => {
         const state = (persistedState ?? {}) as Partial<ThemeStudioState>;
         if (version < 2 && state.activeConfig) {
@@ -273,6 +273,24 @@ export const useThemeStudioStore = create<ThemeStudioState>()(
               ...state.activeConfig,
               accentColor: '#6E9CA6',
             };
+          }
+        }
+        if (version < 3 && state.activeConfig) {
+          if (state.activePresetId === 'builtin-ulysses-light') {
+            const prevBg = state.activeConfig.backgroundColor?.toUpperCase();
+            const prevText = state.activeConfig.textColor?.toUpperCase();
+            if (prevBg === '#FBFBF9' || prevBg === '#FAF8F5') {
+              state.activeConfig = {
+                ...state.activeConfig,
+                backgroundColor: '#FFFFFF',
+              };
+            }
+            if (prevText === '#1D1E20' || prevText === '#222222') {
+              state.activeConfig = {
+                ...state.activeConfig,
+                textColor: '#202020',
+              };
+            }
           }
         }
         return state as ThemeStudioState;

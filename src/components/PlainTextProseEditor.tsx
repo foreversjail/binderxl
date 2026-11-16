@@ -711,9 +711,9 @@ export const PlainTextProseEditor = forwardRef<
             top: `${bubble.top}px`,
             transform: bubbleTransform,
             backgroundColor:
-              'color-mix(in srgb, var(--surface-sheets) 94%, var(--editor-text) 6%)',
+              'color-mix(in srgb, var(--surface-editor) 96%, var(--editor-text) 4%)',
             boxShadow:
-              '0 10px 28px -6px rgba(0, 0, 0, 0.2), 0 2px 8px -2px rgba(0, 0, 0, 0.1)',
+              '0 10px 28px -6px rgba(0, 0, 0, 0.16), 0 2px 8px -2px rgba(0, 0, 0, 0.08)',
           }}
           className={`absolute z-30 flex select-none items-center gap-0.5 rounded-full border border-[var(--divider)] px-1.5 py-1 backdrop-blur-xl transition-[opacity,transform] duration-200 ease-out ${
             bubble.visible
@@ -737,7 +737,7 @@ export const PlainTextProseEditor = forwardRef<
             className={`flex h-8 min-w-[34px] items-center justify-center rounded-full px-2.5 font-sans text-[13px] font-bold tracking-tight transition-colors ${
               bubble.bold
                 ? 'bg-[var(--selection-bg)] text-[var(--accent)] ring-1 ring-[var(--accent)]/35'
-                : 'text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                : 'text-[var(--text-primary)] hover:bg-[var(--binder-hover)]'
             }`}
           >
             B
@@ -745,7 +745,7 @@ export const PlainTextProseEditor = forwardRef<
 
           <span
             aria-hidden="true"
-            className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--text-muted)]/25"
+            className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--divider)]"
           />
 
           <button
@@ -761,10 +761,10 @@ export const PlainTextProseEditor = forwardRef<
               isBubbleInteractingRef.current = false;
               handleFormatToggle('italic');
             }}
-            className={`flex h-8 min-w-[34px] items-center justify-center rounded-full px-2.5 font-serif text-[14px] italic transition-colors ${
+            className={`flex h-8 min-w-[34px] items-center justify-center rounded-full px-2.5 font-sans text-[13.5px] italic transition-colors ${
               bubble.italic
                 ? 'bg-[var(--selection-bg)] text-[var(--accent)] ring-1 ring-[var(--accent)]/35'
-                : 'text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                : 'text-[var(--text-primary)] hover:bg-[var(--binder-hover)]'
             }`}
           >
             I
@@ -772,7 +772,7 @@ export const PlainTextProseEditor = forwardRef<
 
           <span
             aria-hidden="true"
-            className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--text-muted)]/25"
+            className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--divider)]"
           />
 
           <button
@@ -791,7 +791,7 @@ export const PlainTextProseEditor = forwardRef<
             className={`flex h-8 min-w-[34px] items-center justify-center rounded-full px-2.5 font-sans text-[13px] font-medium underline decoration-[1.5px] underline-offset-[3px] transition-colors ${
               bubble.underline
                 ? 'bg-[var(--selection-bg)] text-[var(--accent)] ring-1 ring-[var(--accent)]/35'
-                : 'text-[var(--text-primary)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                : 'text-[var(--text-primary)] hover:bg-[var(--binder-hover)]'
             }`}
           >
             U

@@ -7,19 +7,42 @@ import {
 } from '../types/scrivener';
 
 /**
- * Generates an RFC 4122 v4 uppercase UUID matching Scrivener 3 conventions.
+ * Normalizes binder folder/sheet titles for UI display,
+ * replacing legacy '쓰레기통' wording with '휴지통'.
+ */
+export function normalizeBinderTitle(
+  title: string,
+  type?: BinderItemType,
+  locale: AppLocale = 'ko'
+): string {
+  const normalized = title.replace(/쓰레기통/g, '휴지통');
+  if (
+    locale === 'en' &&
+    type === 'TrashFolder' &&
+    (normalized === '휴지통' || normalized === '휴지통 (Trash)')
+  ) {
+    return 'Trash';
+  }
+  return normalized;
+}
+
+/**
+ * Generates an RFC 4122 v4 uppercase UUID
+ * using CSPRNG (`crypto.randomUUID` or `crypto.getRandomValues`).
  */
 export function generateScrivenerUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID().toUpperCase();
   }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'
-    .replace(/[xy]/g, (c) => {
-      const r = (Math.random() * 16) | 0;
-      const v = c === 'x' ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
-    })
-    .toUpperCase();
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`.toUpperCase();
+  }
+  throw new Error('암호학적으로 안전한 난수 생성기(Web Crypto API)를 사용할 수 없습니다.');
 }
 
 export function nowScrivenerTimestamp(): string {
@@ -112,7 +135,7 @@ export function collectAllUuids(item: BinderItem): string[] {
 
 /**
  * Checks whether moving `itemUuid` into `destinationFolderUuid` (or Binder root when `null`)
- * is structurally valid in Scrivener 3:
+ * is structurally valid:
  * - System root folders (Draft, Research, Trash) cannot be moved.
  * - `destinationFolderUuid === null` (Binder root) is allowed only for `Folder` items.
  * - Destination cannot be `TrashFolder` or inside `TrashFolder` (use delete for Trash).
@@ -384,7 +407,7 @@ function detachItemFromTree(
 }
 
 /**
- * Deletes an item following Scrivener 3 rules:
+ * Deletes an item following standard binder rules:
  * - System root folders (Draft, Research, Trash) cannot be deleted.
  * - Items outside Trash are moved into TrashFolder's children.
  * - Items already inside Trash are permanently removed and their UUIDs returned for cleanup.

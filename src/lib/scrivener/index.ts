@@ -15,6 +15,9 @@ export type {
 } from './rtfCodec';
 
 export {
+  MAX_SCRIVX_XML_BYTES,
+  isValidScrivenerUuid,
+  assertSafeScrivenerUuid,
   getScrivenerPaths,
   formatScrivenerTimestamp,
   parseScrivx,

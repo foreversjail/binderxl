@@ -2,10 +2,10 @@ import { useEffect } from 'react';
 import { useScrivStore } from '../store/useScrivStore';
 
 /**
- * Step 7 Section 3.2: Custom Deep-Link (`scrivulysses://oauth/callback`, `com.googleusercontent.apps.*`)
+ * Custom Deep-Link (`scrivulysses://oauth/callback`, `com.googleusercontent.apps.*`)
  * & Native Rust Loopback (`http://127.0.0.1:<port>`) OAuth Listener.
- * Receives Authorization Codes returning from the system default browser / Chrome Custom Tabs
- * and exchanges them for Access + Refresh Tokens via PKCE (`handleOAuthCallbackUrl`).
+ * - On Android loopback flow, Chrome returns via package-pinned `intent://oauth/callback?loopback=1#Intent;scheme=scrivulysses;package=com.xl1004.xlbinder;...`
+ *   without placing the sensitive `code` into a custom URL scheme; the authorization code is consumed directly from Rust memory (`consume_oauth_loopback_result`).
  */
 export function useOAuthDeepLinkListener(): void {
   const handleOAuthCallbackUrl = useScrivStore((s) => s.handleOAuthCallbackUrl);
@@ -18,6 +18,9 @@ export function useOAuthDeepLinkListener(): void {
     let unlistenLoopbackEvent: (() => void) | null = null;
     let cancelled = false;
 
+    const isTauri =
+      '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
+
     const isOAuthCallbackCandidate = (rawUrl: string): boolean => {
       return (
         rawUrl.startsWith('scrivulysses://') ||
@@ -27,21 +30,6 @@ export function useOAuthDeepLinkListener(): void {
         rawUrl.includes('error=')
       );
     };
-
-    const processIncomingUrls = (urls: string[] | null | undefined) => {
-      if (!urls || cancelled) return;
-      for (const rawUrl of urls) {
-        if (rawUrl && isOAuthCallbackCandidate(rawUrl)) {
-          void handleOAuthCallbackUrl(rawUrl).catch(() => {
-            // Error state is stored in driveStatus.errorMessage
-          });
-          break;
-        }
-      }
-    };
-
-    const isTauri =
-      '__TAURI_INTERNALS__' in window || '__TAURI__' in window;
 
     const checkPendingLoopbackResult = async () => {
       if (!isTauri || cancelled) return;
@@ -55,6 +43,28 @@ export function useOAuthDeepLinkListener(): void {
         }
       } catch {
         // Ignore if loopback state is unavailable
+      }
+    };
+
+    const processIncomingUrls = (urls: string[] | null | undefined) => {
+      if (!urls || cancelled) return;
+      for (const rawUrl of urls) {
+        if (!rawUrl || !isOAuthCallbackCandidate(rawUrl)) continue;
+        // Package-pinned loopback wake-up signal (`scrivulysses://oauth/callback?loopback=1`):
+        // fetch the sanitized authorization callback directly from Rust loopback state.
+        if (
+          rawUrl.startsWith('scrivulysses://') &&
+          rawUrl.includes('loopback=1') &&
+          !rawUrl.includes('code=') &&
+          !rawUrl.includes('error=')
+        ) {
+          void checkPendingLoopbackResult();
+          break;
+        }
+        void handleOAuthCallbackUrl(rawUrl).catch(() => {
+          // Error state is stored in driveStatus.errorMessage / dropboxStatus.errorMessage
+        });
+        break;
       }
     };
 
@@ -112,12 +122,15 @@ export function useOAuthDeepLinkListener(): void {
       window.addEventListener('focus', onVisibilityOrFocus);
       window.addEventListener('pageshow', onVisibilityOrFocus);
       document.addEventListener('visibilitychange', onVisibilityOrFocus);
-    } else if (window.location.search.includes('code=')) {
+    } else if (
+      window.location.search.includes('code=') ||
+      window.location.search.includes('error=')
+    ) {
       const fullHref = window.location.href;
       const cleanUrl = `${window.location.origin}${window.location.pathname}`;
       window.history.replaceState(window.history.state, '', cleanUrl);
       void handleOAuthCallbackUrl(fullHref).catch(() => {
-        // Error state is stored in driveStatus.errorMessage
+        // Error state is stored in driveStatus.errorMessage / dropboxStatus.errorMessage
       });
     }
 

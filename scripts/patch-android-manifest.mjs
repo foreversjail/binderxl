@@ -3,21 +3,31 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Patches Tauri v2's generated `AndroidManifest.xml` idempotently with:
- * 1) Storage permissions (`READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` / `MANAGE_EXTERNAL_STORAGE` + `requestLegacyExternalStorage`)
- * 2) Android 11+ (API 30–35) `<queries>` package visibility for external `https://` / `http://` browsers (required for OAuth `Intent.ACTION_VIEW` resolution)
- * 3) `android:launchMode="singleTask"` on `.MainActivity` so OAuth callback resumes existing instance
- * 4) Custom Deep Link `<intent-filter>` for `scrivulysses://oauth/callback` (PKCE OAuth 2.0)
- *    using Tauri's `DEEP LINK PLUGIN` block markers so `tauri-plugin-deep-link`'s `build.rs` does not duplicate it.
+ * Patches Tauri v2's generated `AndroidManifest.xml` idempotently with security-hardened settings:
+ * 1) Scoped storage compatibility (`READ_EXTERNAL_STORAGE` maxSdk 32 / `WRITE_EXTERNAL_STORAGE` maxSdk 29 only;
+ *    actively strips over-privileged `MANAGE_EXTERNAL_STORAGE` and `requestLegacyExternalStorage`)
+ * 2) Disables ADB/cloud app data extraction (`android:allowBackup="false"`, `android:fullBackupContent="false"`)
+ * 3) Android 11+ (API 30–35) `<queries>` package visibility for external `https://` browsers only
+ * 4) `android:launchMode="singleTask"` on `.MainActivity` so OAuth callback resumes existing instance
+ * 5) Custom Deep Link `<intent-filter>` for `scrivulysses://oauth/callback` + optional verified Android App Links (`https://`)
  */
-export function patchAndroidManifestContent(xml) {
+export function patchAndroidManifestContent(xml, options = {}) {
   let out = xml;
 
-  // 1. Storage permissions before <application
+  // Strip over-privileged storage directives if present from older builds
+  out = out.replace(
+    /[ \t]*<uses-permission\b[^>]*android:name="android\.permission\.MANAGE_EXTERNAL_STORAGE"[^>]*\/>\r?\n?/g,
+    ''
+  );
+  out = out.replace(
+    /\s*android:requestLegacyExternalStorage="(?:true|false)"/g,
+    ''
+  );
+
+  // 1. Legacy storage permissions (bounded by maxSdkVersion; Android 11+ uses SAF via tauri-plugin-android-fs)
   const storagePerms = [
     '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
     '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />',
-    '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />',
   ];
 
   for (const permTag of storagePerms) {
@@ -31,8 +41,7 @@ export function patchAndroidManifestContent(xml) {
     }
   }
 
-  // 2. Android 11+ (targetSdk 35) <queries> block so external system browser (Chrome, Samsung Internet, etc.)
-  // is visible when opening https://accounts.google.com/o/oauth2/v2/auth via Intent.ACTION_VIEW
+  // 2. Android 11+ (targetSdk 35) <queries> block restricted to HTTPS browsers for OAuth 2.0
   if (!out.includes('<queries>')) {
     const browserQueriesBlock = `    <queries>
         <intent>
@@ -40,26 +49,41 @@ export function patchAndroidManifestContent(xml) {
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <category android:name="android.intent.category.BROWSABLE" />
-            <data android:scheme="http" />
-        </intent>
     </queries>`;
 
     out = out.replace(
       /<application\b/,
       `${browserQueriesBlock}\n\n    <application`
     );
-  }
-
-  // 3. Ensure requestLegacyExternalStorage="true" on <application ...>
-  if (!out.includes('android:requestLegacyExternalStorage')) {
+  } else {
+    // Strip plaintext http scheme query if previously injected
     out = out.replace(
-      /<application\b/,
-      '<application android:requestLegacyExternalStorage="true"'
+      /[ \t]*<intent>\s*<action android:name="android\.intent\.action\.VIEW"\s*\/>\s*<category android:name="android\.intent\.category\.BROWSABLE"\s*\/>\s*<data android:scheme="http"\s*\/>\s*<\/intent>\r?\n?/g,
+      ''
     );
   }
+
+  // 3. Enforce android:allowBackup="false" and android:fullBackupContent="false" on <application ...>
+  out = out.replace(/(<application\b[^>]*)(>)/, (_full, attrs, closeBracket) => {
+    let nextAttrs = attrs;
+    if (/android:allowBackup="[^"]*"/.test(nextAttrs)) {
+      nextAttrs = nextAttrs.replace(
+        /android:allowBackup="[^"]*"/g,
+        'android:allowBackup="false"'
+      );
+    } else {
+      nextAttrs = `${nextAttrs} android:allowBackup="false"`;
+    }
+    if (/android:fullBackupContent="[^"]*"/.test(nextAttrs)) {
+      nextAttrs = nextAttrs.replace(
+        /android:fullBackupContent="[^"]*"/g,
+        'android:fullBackupContent="false"'
+      );
+    } else {
+      nextAttrs = `${nextAttrs} android:fullBackupContent="false"`;
+    }
+    return `${nextAttrs}${closeBracket}`;
+  });
 
   // 4. Ensure singleTask launchMode on MainActivity so deep-link OAuth doesn't spawn duplicate task
   out = out.replace(
@@ -92,19 +116,37 @@ export function patchAndroidManifestContent(xml) {
     );
   }
 
+  // 6. Optional verified Android App Links (`android:autoVerify="true"`) when BINDERXL_ANDROID_APPLINK_HOST is configured
+  const rawAppLinkHost = (
+    options.appLinkHost ??
+    process.env.BINDERXL_ANDROID_APPLINK_HOST ??
+    ''
+  ).trim();
+  const safeAppLinkHost = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(rawAppLinkHost)
+    ? rawAppLinkHost.toLowerCase()
+    : '';
+  if (safeAppLinkHost && !out.includes(`android:host="${safeAppLinkHost}"`)) {
+    const appLinkFilter = `
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${safeAppLinkHost}" />
+                <data android:pathPrefix="/oauth/callback" />
+            </intent-filter>`;
+    out = out.replace(
+      /(<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?)(<\/activity>)/,
+      `$1${appLinkFilter}\n        $2`
+    );
+  }
+
   return out;
 }
 
 /**
  * Patches Tauri v2's generated `MainActivity.kt` idempotently so Android 15 (targetSdk 35)
- * edge-to-edge mode and Samsung Galaxy 3-button / gesture navigation bars never overlap the WebView:
- * - Applies exact `WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()`
- *   top/left/right padding and `max(bars.bottom, ime.bottom)` bottom padding to `android.R.id.content`.
- * - Consumes system bar insets so WebView never double-applies safe-area offsets, while resizing cleanly
- *   when the Android virtual keyboard (`ime`) opens.
- * - Exposes `__SCRIV_ANDROID_UI__.setSystemBarStyle(colorHex, isDarkTheme)` so status/navigation bar
- *   surfaces and icon contrast (`isAppearanceLightStatusBars` / `isAppearanceLightNavigationBars`)
- *   stay synchronized with BinderXL's active theme & mobile pane.
+ * edge-to-edge mode and Samsung Galaxy 3-button / gesture navigation bars never overlap the WebView.
  */
 export function patchMainActivityContent(kotlinSource) {
   const pkgMatch = kotlinSource.match(/^\s*package\s+[^\r\n]+/m);
@@ -271,6 +313,6 @@ if (isDirectRun) {
   fs.writeFileSync(proguardPath, afterProguard, 'utf-8');
 
   console.log(
-    `[patch-android-manifest] AndroidManifest.xml, MainActivity.kt (${path.relative(process.cwd(), mainActivityPath)}), proguard-rules.pro 시스템 바/인셋 패치 완료!`
+    `[patch-android-manifest] AndroidManifest.xml, MainActivity.kt (${path.relative(process.cwd(), mainActivityPath)}), proguard-rules.pro 보안/인셋 패치 완료!`
   );
 }

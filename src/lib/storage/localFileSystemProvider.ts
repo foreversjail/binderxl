@@ -16,7 +16,12 @@ import {
 } from '../../types/scrivener';
 import { formatBackupTimestamp } from '../drive/googleDriveApi';
 import { MESSAGES } from '../i18n/messages';
-import { decodeRtf, decodeRtfToPlainText, parseScrivx } from '../scrivener';
+import {
+  assertSafeScrivenerUuid,
+  decodeRtf,
+  decodeRtfToPlainText,
+  parseScrivx,
+} from '../scrivener';
 import {
   loadRecentLocalProjects,
   removeRecentLocalProject,
@@ -166,6 +171,7 @@ export interface AndroidSafApiAdapter {
  */
 export interface LocalFsBackend {
   pickDirectory(title?: string): Promise<string | null>;
+  authorizeProjectDirectory?(dirPath: string): Promise<string>;
   readDir(dirPath: string): Promise<LocalDirEntry[]>;
   readTextFile(filePath: string): Promise<string>;
   writeTextFile(filePath: string, content: string): Promise<void>;
@@ -370,7 +376,25 @@ export function normalizePickedAndroidPath(picked: string): string {
   return trimmed;
 }
 
+function assertSafeChildSegments(segments: string[]): void {
+  for (const rawSeg of segments) {
+    if (rawSeg.includes('\0')) {
+      throw new Error('보안상 널 바이트가 포함된 파일 경로는 허용되지 않습니다.');
+    }
+    const parts = rawSeg.split(/[\\/]/).filter((p) => p.length > 0);
+    for (const part of parts) {
+      if (part === '.' || part === '..') {
+        throw new Error(
+          `보안상 상위 폴더 탐색('..') 경로 세그먼트는 허용되지 않습니다: "${rawSeg}"`
+        );
+      }
+    }
+  }
+}
+
 export function joinFsPath(base: string, ...segments: string[]): string {
+  assertSafeChildSegments(segments);
+
   if (isSafVirtualPath(base)) {
     const normBase = normalizeSafVirtualPath(base);
     const cleanedSegments = segments
@@ -430,7 +454,7 @@ interface CachedSafEntry {
  * - On Android: Uses `tauri-plugin-android-fs` (`showOpenDirPicker` -> `ACTION_OPEN_DOCUMENT_TREE`
  *   native Android Folder Picker + `persistPickerUriPermission` + full SAF `FsUri` directory I/O).
  * - On Desktop (Windows/macOS/Linux): Uses `@tauri-apps/plugin-dialog` (`open({ directory: true })`)
- *   and `@tauri-apps/plugin-fs`.
+ *   and `@tauri-apps/plugin-fs` with dynamically authorized `.scriv` project directory scopes.
  */
 export class TauriPluginFsBackend implements LocalFsBackend {
   private readonly androidSafOverride?: AndroidSafApiAdapter;
@@ -469,6 +493,14 @@ export class TauriPluginFsBackend implements LocalFsBackend {
       __TAURI_ANDROID_FS_PLUGIN_INTERNALS__?: { isAndroid?: boolean };
     };
     return Boolean(win.__TAURI_ANDROID_FS_PLUGIN_INTERNALS__?.isAndroid);
+  }
+
+  private isDesktopTauriRuntime(): boolean {
+    if (this.isAndroidRuntime()) return false;
+    return (
+      typeof window !== 'undefined' &&
+      ('__TAURI_INTERNALS__' in window || '__TAURI__' in window)
+    );
   }
 
   private async getAndroidSaf(): Promise<AndroidSafApiAdapter> {
@@ -563,6 +595,9 @@ export class TauriPluginFsBackend implements LocalFsBackend {
 
     for (let i = 0; i < segments.length; i += 1) {
       const seg = segments[i];
+      if (seg === '.' || seg === '..') {
+        throw new Error('보안상 SAF 상대 경로 탐색은 허용되지 않습니다.');
+      }
       const nextPath = `${currentPath}/${seg}`;
       const stepCached = this.safEntryCache.get(nextPath);
 
@@ -622,8 +657,28 @@ export class TauriPluginFsBackend implements LocalFsBackend {
     return null;
   }
 
+  async authorizeProjectDirectory(dirPath: string): Promise<string> {
+    if (!this.isDesktopTauriRuntime() || isSafVirtualPath(dirPath)) {
+      return dirPath;
+    }
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const canonical = await invoke<string>(
+        'authorize_local_scriv_directory',
+        { path: dirPath }
+      );
+      return canonical || dirPath;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('보안상') || msg.includes('유효한 프로젝트') || msg.includes('scrivx')) {
+        throw err;
+      }
+      return dirPath;
+    }
+  }
+
   async pickDirectory(
-    title = '기기 내 Scrivener (.scriv) 프로젝트 폴더 선택'
+    title = '기기 내 .scriv 프로젝트 폴더 선택'
   ): Promise<string | null> {
     if (this.isAndroidRuntime()) {
       const saf = await this.getAndroidSaf();
@@ -1093,6 +1148,10 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
       projectRoot = dirnameFsPath(projectRoot);
     }
 
+    if (this.backend.authorizeProjectDirectory) {
+      projectRoot = await this.backend.authorizeProjectDirectory(projectRoot);
+    }
+
     const exists = await this.backend.exists(projectRoot);
     if (!exists) {
       throw new Error(`선택한 로컬 폴더에 접근할 수 없습니다: ${projectRoot}`);
@@ -1158,7 +1217,7 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
 
     if (!scrivxEntry) {
       throw new Error(
-        '선택한 폴더 내부에 유효한 Scrivener(.scrivx) 파일이 존재하지 않습니다. (.scriv 프로젝트 폴더 또는 비어 있는 새 폴더를 선택해 주세요.)'
+        '선택한 폴더 내부에 유효한 프로젝트(.scrivx) 파일이 존재하지 않습니다. (.scriv 프로젝트 폴더 또는 비어 있는 새 폴더를 선택해 주세요.)'
       );
     }
 
@@ -1312,11 +1371,12 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
     projectRoot: string,
     uuid: string
   ): Promise<RawScrivenerDocFiles> {
+    const safeUuid = assertSafeScrivenerUuid(uuid);
     const uuidDir = joinFsPath(
       projectRoot,
       'Files',
       'Data',
-      uuid.toUpperCase()
+      safeUuid
     );
     const dirExists = await this.backend.exists(uuidDir);
     if (!dirExists) {
@@ -1355,11 +1415,12 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
     uuid: string,
     data: Partial<RawScrivenerDocFiles>
   ): Promise<{ modifiedTime?: string }> {
+    const safeUuid = assertSafeScrivenerUuid(uuid);
     const uuidDir = joinFsPath(
       projectRoot,
       'Files',
       'Data',
-      uuid.toUpperCase()
+      safeUuid
     );
     await this.backend.mkdir(uuidDir, true);
 
@@ -1394,11 +1455,12 @@ export class LocalFileSystemStorageProvider implements StorageProvider {
   }
 
   async deleteDoc(projectRoot: string, uuid: string): Promise<void> {
+    const safeUuid = assertSafeScrivenerUuid(uuid);
     const uuidDir = joinFsPath(
       projectRoot,
       'Files',
       'Data',
-      uuid.toUpperCase()
+      safeUuid
     );
     if (await this.backend.exists(uuidDir)) {
       await this.backend.remove(uuidDir, true);
@@ -1410,7 +1472,7 @@ function collectBinderUuids(items: BinderItem[]): string[] {
   const result: string[] = [];
   const walk = (nodes: BinderItem[]) => {
     for (const n of nodes) {
-      result.push(n.uuid.toUpperCase());
+      result.push(assertSafeScrivenerUuid(n.uuid));
       if (n.children.length > 0) walk(n.children);
     }
   };
