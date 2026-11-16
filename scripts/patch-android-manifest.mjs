@@ -2,6 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+function extractReversedGoogleScheme(rawClientId) {
+  const suffix = '.apps.googleusercontent.com';
+  const trimmed = String(rawClientId || '').trim();
+  if (
+    !trimmed.endsWith(suffix) ||
+    trimmed === 'binderxl-production-pkce-client.apps.googleusercontent.com'
+  ) {
+    return '';
+  }
+  const prefix = trimmed.slice(0, -suffix.length);
+  if (!/^[a-z0-9-]+$/i.test(prefix)) {
+    return '';
+  }
+  return `com.googleusercontent.apps.${prefix}`;
+}
+
 /**
  * Patches Tauri v2's generated `AndroidManifest.xml` idempotently with security-hardened settings:
  * 1) Scoped storage compatibility (`READ_EXTERNAL_STORAGE` maxSdk 32 / `WRITE_EXTERNAL_STORAGE` maxSdk 29 only;
@@ -9,7 +25,11 @@ import { fileURLToPath } from 'node:url';
  * 2) Disables ADB/cloud app data extraction (`android:allowBackup="false"`, `android:fullBackupContent="false"`)
  * 3) Android 11+ (API 30–35) `<queries>` package visibility for external `https://` browsers only
  * 4) `android:launchMode="singleTask"` on `.MainActivity` so OAuth callback resumes existing instance
- * 5) Custom Deep Link `<intent-filter>` for `scrivulysses://oauth/callback` + optional verified Android App Links (`https://`)
+ * 5) Public OAuth 2.0 PKCE Deep Link `<intent-filter>` entries:
+ *    - `scrivulysses://oauth/callback` (Dropbox PKCE)
+ *    - `com.xl1004.xlbinder:/oauth2redirect` (Google Android OAuth 2.0 Public Client — zero Client Secret)
+ *    - Optional `com.googleusercontent.apps.<prefix>:/oauth2redirect` when Android Client ID is provided at build time
+ *    - Optional verified Android App Links (`https://`)
  */
 export function patchAndroidManifestContent(xml, options = {}) {
   let out = xml;
@@ -96,7 +116,7 @@ export function patchAndroidManifestContent(xml, options = {}) {
     }
   );
 
-  // 5. Inject scrivulysses://oauth/callback intent-filter inside MainActivity if not present
+  // 5a. Inject scrivulysses://oauth/callback + com.xl1004.xlbinder:/oauth2redirect inside DEEP LINK PLUGIN block
   if (!out.includes('android:scheme="scrivulysses"')) {
     const deepLinkIntentFilter = `
             <!-- DEEP LINK PLUGIN. AUTO-GENERATED. DO NOT REMOVE. -->
@@ -108,11 +128,65 @@ export function patchAndroidManifestContent(xml, options = {}) {
                 <data android:host="oauth" />
                 <data android:pathPrefix="/callback" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.xl1004.xlbinder" />
+                <data android:pathPrefix="/oauth2redirect" />
+            </intent-filter>
             <!-- DEEP LINK PLUGIN. AUTO-GENERATED. DO NOT REMOVE. -->`;
 
     out = out.replace(
       /(<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?)(<\/activity>)/,
       `$1${deepLinkIntentFilter}\n        $2`
+    );
+  } else if (!out.includes('android:scheme="com.xl1004.xlbinder"')) {
+    const packageOAuthFilter = `            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.xl1004.xlbinder" />
+                <data android:pathPrefix="/oauth2redirect" />
+            </intent-filter>`;
+    if (
+      out.includes('<!-- DEEP LINK PLUGIN. AUTO-GENERATED. DO NOT REMOVE. -->')
+    ) {
+      out = out.replace(
+        /(\s*<!-- DEEP LINK PLUGIN\. AUTO-GENERATED\. DO NOT REMOVE\. -->)(?![\s\S]*<!-- DEEP LINK PLUGIN\. AUTO-GENERATED\. DO NOT REMOVE\. -->)/,
+        `\n${packageOAuthFilter}$1`
+      );
+    } else {
+      out = out.replace(
+        /(<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?)(<\/activity>)/,
+        `$1\n${packageOAuthFilter}\n        $2`
+      );
+    }
+  }
+
+  // 5b. Inject Google reversed Client ID scheme (`com.googleusercontent.apps.<prefix>:/oauth2redirect`)
+  // outside the DEEP LINK PLUGIN markers so `tauri-plugin-deep-link`'s build.rs never overwrites it.
+  const rawGoogleClientId =
+    options.googleClientId ??
+    process.env.VITE_GOOGLE_ANDROID_CLIENT_ID ??
+    process.env.VITE_GOOGLE_CLIENT_ID ??
+    '';
+  const reversedGoogleScheme = extractReversedGoogleScheme(rawGoogleClientId);
+  if (
+    reversedGoogleScheme &&
+    !out.includes(`android:scheme="${reversedGoogleScheme}"`)
+  ) {
+    const reversedFilter = `
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${reversedGoogleScheme}" />
+                <data android:pathPrefix="/oauth2redirect" />
+            </intent-filter>`;
+    out = out.replace(
+      /(<activity\b[^>]*android:name="\.MainActivity"[\s\S]*?)(<\/activity>)/,
+      `$1${reversedFilter}\n        $2`
     );
   }
 
@@ -145,8 +219,11 @@ export function patchAndroidManifestContent(xml, options = {}) {
 }
 
 /**
- * Patches Tauri v2's generated `MainActivity.kt` idempotently so Android 15 (targetSdk 35)
- * edge-to-edge mode and Samsung Galaxy 3-button / gesture navigation bars never overlap the WebView.
+ * Patches Tauri v2's generated `MainActivity.kt` idempotently so:
+ * 1) Android 15 (targetSdk 35) edge-to-edge mode and Samsung Galaxy 3-button / gesture navigation bars never overlap the WebView.
+ * 2) Incoming OAuth 2.0 PKCE custom URI scheme intents (`com.xl1004.xlbinder:/oauth2redirect`,
+ *    `com.googleusercontent.apps.*:/oauth2redirect`, `scrivulysses://oauth/callback`) are captured in both
+ *    `onCreate` and `onNewIntent` and delivered directly via `__SCRIV_ANDROID_UI__.consumePendingOAuthRedirect()`.
  */
 export function patchMainActivityContent(kotlinSource) {
   const pkgMatch = kotlinSource.match(/^\s*package\s+[^\r\n]+/m);
@@ -156,6 +233,7 @@ export function patchMainActivityContent(kotlinSource) {
 
   return `${packageDecl}
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
@@ -170,6 +248,44 @@ import androidx.core.view.WindowInsetsCompat
 import kotlin.math.max
 
 class MainActivity : TauriActivity() {
+  @Volatile
+  private var pendingOAuthRedirectUrl: String? = null
+  private var activeWebView: WebView? = null
+
+  @Synchronized
+  private fun storePendingOAuthRedirect(rawUrl: String) {
+    pendingOAuthRedirectUrl = rawUrl
+  }
+
+  @Synchronized
+  private fun takePendingOAuthRedirect(): String? {
+    val current = pendingOAuthRedirectUrl
+    pendingOAuthRedirectUrl = null
+    return current
+  }
+
+  private fun captureOAuthRedirectIntent(intent: Intent?) {
+    if (intent?.action != Intent.ACTION_VIEW) return
+    val rawUrl = intent.dataString ?: return
+    if (
+      rawUrl.startsWith("com.xl1004.xlbinder:") ||
+      rawUrl.startsWith("com.googleusercontent.apps.") ||
+      rawUrl.startsWith("scrivulysses://")
+    ) {
+      storePendingOAuthRedirect(rawUrl)
+      activeWebView?.post {
+        try {
+          activeWebView?.evaluateJavascript(
+            "window.dispatchEvent(new Event('binderxl-android-oauth-callback'))",
+            null
+          )
+        } catch (_: Throwable) {
+          // Ignore if WebView is not ready yet; JS will consume on mount/focus
+        }
+      }
+    }
+  }
+
   private fun applySystemBarStyle(colorHex: String, isDarkTheme: Boolean) {
     val parsedColor = try {
       Color.parseColor(colorHex)
@@ -197,11 +313,18 @@ class MainActivity : TauriActivity() {
         }
       }
     }
+
+    @Keep
+    @JavascriptInterface
+    fun consumePendingOAuthRedirect(): String? {
+      return takePendingOAuthRedirect()
+    }
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    captureOAuthRedirectIntent(intent)
 
     val isNightMode =
       (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -225,8 +348,15 @@ class MainActivity : TauriActivity() {
     ViewCompat.requestApplyInsets(rootView)
   }
 
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    captureOAuthRedirectIntent(intent)
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    activeWebView = webView
     webView.addJavascriptInterface(SystemBarBridge(), "__SCRIV_ANDROID_UI__")
   }
 }
@@ -313,6 +443,6 @@ if (isDirectRun) {
   fs.writeFileSync(proguardPath, afterProguard, 'utf-8');
 
   console.log(
-    `[patch-android-manifest] AndroidManifest.xml, MainActivity.kt (${path.relative(process.cwd(), mainActivityPath)}), proguard-rules.pro 보안/인셋 패치 완료!`
+    `[patch-android-manifest] AndroidManifest.xml, MainActivity.kt (${path.relative(process.cwd(), mainActivityPath)}), proguard-rules.pro 보안/인셋/OAuth 스킴 패치 완료!`
   );
 }

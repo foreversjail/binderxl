@@ -3,7 +3,9 @@
   Android Manifest Security-Hardened Permissions & Deep Link Intent Filter
   - Uses Storage Access Framework (SAF) via `tauri-plugin-android-fs` on Android 11+ with scoped storage only
   - Disables ADB / cloud backup extraction (`allowBackup="false"`, `fullBackupContent="false"`)
-  - OAuth 2.0 PKCE Deep Link callback (`scrivulysses://oauth/callback`), paired with package-pinned `intent://` on loopback
+  - OAuth 2.0 Public PKCE Deep Link callbacks:
+    1) `com.xl1004.xlbinder:/oauth2redirect` (Google Android OAuth 2.0 Public Client — zero client_secret)
+    2) `scrivulysses://oauth/callback` (Dropbox PKCE callback)
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
@@ -25,7 +27,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask">
-            <!-- Custom URL Scheme Deep Link for OAuth 2.0 PKCE Callback (scrivulysses://oauth/callback) -->
+            <!-- Custom URL Scheme Deep Link for Dropbox PKCE Callback (scrivulysses://oauth/callback) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -34,6 +36,15 @@
                     android:scheme="scrivulysses"
                     android:host="oauth"
                     android:pathPrefix="/callback" />
+            </intent-filter>
+
+            <!-- Google Android OAuth 2.0 Public PKCE Callback (com.xl1004.xlbinder:/oauth2redirect) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.xl1004.xlbinder" />
+                <data android:pathPrefix="/oauth2redirect" />
             </intent-filter>
         </activity>
     </application>

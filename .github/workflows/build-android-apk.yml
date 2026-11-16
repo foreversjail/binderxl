@@ -106,6 +106,9 @@ jobs:
           npm test
 
       - name: 9. Initialize Tauri Android Project, Apply App Icon & Patch Android Manifest / Safe-Area Insets
+        env:
+          VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.VITE_GOOGLE_ANDROID_CLIENT_ID }}
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
         run: |
           if [ ! -d "src-tauri/gen/android" ]; then
             npx tauri android init --ci --skip-targets-install
@@ -122,11 +125,15 @@ jobs:
 
       - name: 10. Build Tauri Android Release APK (ARM64 — Public PKCE Client Only, Zero Client Secret Bundled)
         env:
+          VITE_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.VITE_GOOGLE_ANDROID_CLIENT_ID }}
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_DROPBOX_APP_KEY: ${{ secrets.VITE_DROPBOX_APP_KEY }}
-          VITE_GOOGLE_OAUTH_REDIRECT_URI: scrivulysses://oauth/callback
+          VITE_GOOGLE_OAUTH_REDIRECT_URI: com.xl1004.xlbinder:/oauth2redirect
           VITE_DROPBOX_OAUTH_REDIRECT_URI: scrivulysses://oauth/callback
         run: |
+          if [ -z "$VITE_GOOGLE_ANDROID_CLIENT_ID" ]; then
+            unset VITE_GOOGLE_ANDROID_CLIENT_ID
+          fi
           if [ -z "$VITE_GOOGLE_CLIENT_ID" ]; then
             unset VITE_GOOGLE_CLIENT_ID
           fi
@@ -176,6 +183,7 @@ jobs:
             export KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
           else
             echo "Non-release CI build without ANDROID_KEYSTORE_BASE64: generating one-time ephemeral debug keystore..."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 시크릿이 설정되지 않아 1회성 임시 키스토어로 서명합니다. Google Cloud Android OAuth 클라이언트(SHA-1 고정)를 사용하려면 고정 키스토어 시크릿을 등록해 주세요."
             export KS_PASS="$(openssl rand -hex 24)"
             KEY_ALIAS="binderxl-ephemeral"
             export KEY_PASS="$KS_PASS"
@@ -201,7 +209,8 @@ jobs:
             "$ALIGNED_APK"
 
           unset KS_PASS KEY_PASS
-          "$BUILD_TOOLS/apksigner" verify --verbose "$FINAL_APK"
+          echo "=== APK Signing Certificate Fingerprints (Register SHA-1 in Google Cloud Console -> Android OAuth Client) ==="
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$FINAL_APK"
           ls -lh "$FINAL_APK"
 
       - name: 12. Upload Signed APK Artifact

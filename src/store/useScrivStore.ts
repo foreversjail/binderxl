@@ -501,6 +501,7 @@ interface ScrivStoreState {
   startOneClickGoogleLogin: (options?: {
     openExternalUrl?: (url: string) => Promise<void>;
     isNativeRuntime?: boolean;
+    isAndroidRuntime?: boolean;
   }) => Promise<{
     authUrl: string;
     state: string;

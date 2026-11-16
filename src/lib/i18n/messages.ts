@@ -422,8 +422,6 @@ export interface AppMessages {
     dropboxAppKeyAria: string;
     clientIdPlaceholder: string;
     clientIdAria: string;
-    clientSecretPlaceholder: string;
-    clientSecretAria: string;
     saveAndOpenLoginButton: string;
     cancelOAuthPendingButton: string;
     stepUpAria: string;
@@ -915,7 +913,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       createFolderFailedError: 'Google Drive에 새 폴더를 만들지 못했습니다.',
       createDropboxFolderFailedError: 'Dropbox에 새 폴더를 만들지 못했습니다.',
       missingBuildAuthKeyNotice:
-        'APK 빌드 시 인증 키(GitHub Secrets)가 포함되지 않았습니다. 아래에 Google Cloud 데스크톱 앱 클라이언트 ID와 보안 비밀번호를 한 번만 입력하면 기기에 저장되어 바로 로그인 창이 열립니다.',
+        '빌드 시 Google OAuth 공개 클라이언트 ID가 설정되지 않았습니다. 아래에 Google Cloud 공개 PKCE 클라이언트 ID(보안 비밀번호 불필요)를 입력하면 기기에 저장되어 바로 로그인 창이 열립니다.',
       missingDropboxAppKeyNotice:
         'VITE_DROPBOX_APP_KEY가 설정되지 않았습니다. 아래에 Dropbox App Console에서 발급받은 App Key를 한 번만 입력하면 기기에 저장되어 PKCE 로그인 창이 바로 열립니다.',
       enterClientIdError: '클라이언트 ID를 입력해 주세요.',
@@ -956,22 +954,20 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       openDriveFolderPicker: '+ 드라이브에서 폴더 직접 선택',
       closeDropboxFolderPicker: 'Dropbox 폴더 탐색기 닫기',
       openDropboxFolderPicker: '+ Dropbox에서 폴더 직접 선택',
-      closeAuthKeyInput: '인증 키 입력란 닫기',
-      openAuthKeyInput: '인증 키 직접 입력 · 변경',
+      closeAuthKeyInput: '클라이언트 ID 입력란 닫기',
+      openAuthKeyInput: '클라이언트 ID 직접 입력 · 변경',
       closeDropboxAppKeyInput: 'Dropbox App Key 입력란 닫기',
       openDropboxAppKeyInput: 'Dropbox App Key 직접 입력 · 변경',
       authKeySetupGuidePrefix: 'Google Cloud Console에서 발급한 ',
-      authKeySetupGuideStrong: '데스크톱 앱',
+      authKeySetupGuideStrong: 'Android 공개 PKCE',
       authKeySetupGuideSuffix:
-        ' 유형의 클라이언트 ID와 보안 비밀번호를 입력하면 기기에 영구 저장됩니다.',
+        ' 클라이언트 ID를 입력하면 보안 비밀번호(Client Secret) 없이 안전하게 연동됩니다.',
       dropboxAppKeyGuide:
         'Dropbox App Console에서 발급한 App Key를 입력하면 별도 백엔드 없이 OAuth 2.0 PKCE로 안전하게 연동됩니다.',
       dropboxAppKeyPlaceholder: 'Dropbox App Key 입력 (예: abcd1234efgh567)',
       dropboxAppKeyAria: 'Dropbox App Key',
       clientIdPlaceholder: '클라이언트 ID 붙여넣기 (예: 1234567890-abcdef...)',
       clientIdAria: '클라우드 클라이언트 ID',
-      clientSecretPlaceholder: '보안 비밀번호 (예: GOCSPX-...)',
-      clientSecretAria: '클라우드 클라이언트 보안 비밀번호',
       saveAndOpenLoginButton: '저장 후 로그인 창 열기',
       cancelOAuthPendingButton: '브라우저 창을 닫으셨나요? 승인 대기 취소',
       stepUpAria: '상위 폴더로 이동',
@@ -1501,7 +1497,7 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       createFolderFailedError: 'Failed to create folder in Google Drive.',
       createDropboxFolderFailedError: 'Failed to create folder in Dropbox.',
       missingBuildAuthKeyNotice:
-        'OAuth credentials were not bundled at build time. Enter your Google Cloud Desktop App Client ID and Secret once below to save them on this device and sign in.',
+        'Google OAuth Client ID was not bundled at build time. Enter your Google Cloud Public PKCE Client ID (no Client Secret required) once below to save it on this device and sign in.',
       missingDropboxAppKeyNotice:
         'VITE_DROPBOX_APP_KEY is not configured. Enter your Dropbox App Console App Key once below to save it on this device and sign in with PKCE.',
       enterClientIdError: 'Please enter a Client ID.',
@@ -1541,22 +1537,20 @@ export const MESSAGES: Record<AppLocale, AppMessages> = {
       openDriveFolderPicker: '+ Browse & Select Folder in Drive',
       closeDropboxFolderPicker: 'Close Dropbox Folder Browser',
       openDropboxFolderPicker: '+ Browse & Select Folder in Dropbox',
-      closeAuthKeyInput: 'Hide OAuth Credentials Form',
-      openAuthKeyInput: 'Enter / Change OAuth Credentials',
+      closeAuthKeyInput: 'Hide Client ID Form',
+      openAuthKeyInput: 'Enter / Change Client ID',
       closeDropboxAppKeyInput: 'Hide Dropbox App Key Form',
       openDropboxAppKeyInput: 'Enter / Change Dropbox App Key',
       authKeySetupGuidePrefix: 'Enter your Google Cloud Console ',
-      authKeySetupGuideStrong: 'Desktop App',
+      authKeySetupGuideStrong: 'Android Public PKCE',
       authKeySetupGuideSuffix:
-        ' Client ID and Client Secret to save them on this device.',
+        ' Client ID to connect securely without any Client Secret.',
       dropboxAppKeyGuide:
         'Enter your Dropbox App Console App Key to connect directly via OAuth 2.0 PKCE without a backend server.',
       dropboxAppKeyPlaceholder: 'Enter Dropbox App Key (e.g. abcd1234efgh567)',
       dropboxAppKeyAria: 'Dropbox App Key',
       clientIdPlaceholder: 'Paste Client ID (e.g. 1234567890-abcdef...)',
       clientIdAria: 'Cloud Client ID',
-      clientSecretPlaceholder: 'Client Secret (e.g. GOCSPX-...)',
-      clientSecretAria: 'Cloud Client Secret',
       saveAndOpenLoginButton: 'Save & Sign In',
       cancelOAuthPendingButton: 'Closed the browser? Cancel waiting',
       stepUpAria: 'Go to parent folder',

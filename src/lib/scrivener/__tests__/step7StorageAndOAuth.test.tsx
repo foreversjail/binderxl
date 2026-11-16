@@ -875,6 +875,158 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       );
       expect(cfg.clientSecret).toBe('GOCSPX-runtime-apk-secret');
     });
+
+    it('uses pure Public OAuth 2.0 + PKCE (com.xl1004.xlbinder:/oauth2redirect, zero client_secret) on Android and exposes zero secret input fields in UI', async () => {
+      // Even if a stale Desktop secret existed in vault, Android runtime MUST omit client_secret completely
+      saveGoogleOAuthCredentials({
+        clientId: '1122334455-androidpub.apps.googleusercontent.com',
+        clientSecret: 'GOCSPX-stale-desktop-secret',
+      });
+
+      const androidEnvConfig = getBuiltInGoogleOAuthConfig(
+        {
+          VITE_GOOGLE_CLIENT_ID: 'desktop-id.apps.googleusercontent.com',
+          VITE_GOOGLE_ANDROID_CLIENT_ID:
+            'android-ci-id.apps.googleusercontent.com',
+          VITE_GOOGLE_OAUTH_REDIRECT_URI: 'scrivulysses://oauth/callback',
+        },
+        { isAndroid: true }
+      );
+      expect(androidEnvConfig.nativeRedirectUri).toBe(
+        'com.xl1004.xlbinder:/oauth2redirect'
+      );
+      expect(androidEnvConfig.clientSecret).toBeUndefined();
+
+      saveGoogleOAuthCredentials({ clientId: '' });
+      const pureCiAndroidConfig = getBuiltInGoogleOAuthConfig(
+        {
+          VITE_GOOGLE_CLIENT_ID: 'desktop-id.apps.googleusercontent.com',
+          VITE_GOOGLE_ANDROID_CLIENT_ID:
+            'android-ci-id.apps.googleusercontent.com',
+        },
+        { isAndroid: true }
+      );
+      expect(pureCiAndroidConfig.clientId).toBe(
+        'android-ci-id.apps.googleusercontent.com'
+      );
+
+      saveGoogleOAuthCredentials({
+        clientId: '1122334455-androidpub.apps.googleusercontent.com',
+      });
+
+      window.__SCRIV_ANDROID_UI__ = {};
+      try {
+        let openedAndroidBrowserUrl = '';
+        const launched = await useScrivStore
+          .getState()
+          .startOneClickGoogleLogin({
+            isAndroidRuntime: true,
+            openExternalUrl: async (url) => {
+              openedAndroidBrowserUrl = url;
+            },
+          });
+
+        expect(launched.redirectUri).toBe(
+          'com.xl1004.xlbinder:/oauth2redirect'
+        );
+        const parsedAuth = new URL(openedAndroidBrowserUrl);
+        expect(parsedAuth.searchParams.get('redirect_uri')).toBe(
+          'com.xl1004.xlbinder:/oauth2redirect'
+        );
+
+        const tokenBodies: string[] = [];
+        const mockAndroidFetch = vi.fn(
+          async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === 'string' ? input : input.toString();
+            if (url === 'https://oauth2.googleapis.com/token') {
+              const bodyStr = String(init?.body ?? '');
+              tokenBodies.push(bodyStr);
+              const params = new URLSearchParams(bodyStr);
+              if (params.get('grant_type') === 'refresh_token') {
+                return new Response(
+                  JSON.stringify({
+                    access_token: 'ya29.android-refreshed-public',
+                    expires_in: 3600,
+                  }),
+                  { status: 200 }
+                );
+              }
+              return new Response(
+                JSON.stringify({
+                  access_token: 'ya29.android-initial-public',
+                  refresh_token: '1//android-public-refresh',
+                  expires_in: 3600,
+                  scope: 'https://www.googleapis.com/auth/drive',
+                }),
+                { status: 200 }
+              );
+            }
+            if (url.includes('/drive/v3/about')) {
+              return new Response(
+                JSON.stringify({
+                  user: { emailAddress: 'mobile.writer@binderxl.io' },
+                }),
+                { status: 200 }
+              );
+            }
+            return demoDriveFetch(input, init);
+          }
+        ) as unknown as typeof fetch;
+
+        const androidCallback = `com.xl1004.xlbinder:/oauth2redirect?code=android_pkce_code_909&state=${encodeURIComponent(
+          launched.state
+        )}`;
+        const handled = await useScrivStore
+          .getState()
+          .handleOAuthCallbackUrl(androidCallback, mockAndroidFetch);
+        expect(handled).toBe(true);
+        expect(tokenBodies[0]).toContain(
+          'redirect_uri=com.xl1004.xlbinder%3A%2Foauth2redirect'
+        );
+        expect(tokenBodies[0]).toContain('code_verifier=');
+        expect(tokenBodies[0]).not.toContain('client_secret');
+
+        // Silent refresh on Android MUST also omit client_secret
+        const session = loadGoogleAuthSession()!;
+        saveGoogleAuthSession({
+          ...session,
+          expiresAt: Date.now() + 5_000,
+        });
+        const refreshed = await ensureValidAccessToken(mockAndroidFetch);
+        expect(refreshed).toBe('ya29.android-refreshed-public');
+        expect(tokenBodies[1]).not.toContain('client_secret');
+      } finally {
+        delete window.__SCRIV_ANDROID_UI__;
+      }
+
+      // Verify DriveProjectExplorerModal renders ZERO password / Client Secret inputs
+      useScrivStore.getState().disconnectGoogleDrive();
+      useScrivStore.getState().setProjectExplorerOpen(true);
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      try {
+        await act(async () => {
+          root.render(<DriveProjectExplorerModal />);
+        });
+        const buttons = Array.from(container.querySelectorAll('button'));
+        const toggleClientIdBtn = buttons.find((b) =>
+          b.textContent?.includes('클라이언트 ID 직접 입력')
+        );
+        expect(toggleClientIdBtn).toBeTruthy();
+        await act(async () => {
+          toggleClientIdBtn?.click();
+        });
+        expect(container.querySelectorAll('input[type="password"]')).toHaveLength(
+          0
+        );
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      }
+    });
   });
 
   describe('3. Direct Local .scriv Folder Workflow, Real-Time Disk Sync & One-Tap Recent Projects', () => {
@@ -1100,6 +1252,12 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
         'scrivulysses'
       );
       expect(tauriConf.plugins?.['deep-link']?.mobile?.[0]?.host).toBe('oauth');
+      expect(tauriConf.plugins?.['deep-link']?.mobile?.[1]?.scheme).toContain(
+        'com.xl1004.xlbinder'
+      );
+      expect(
+        tauriConf.plugins?.['deep-link']?.mobile?.[1]?.pathPrefix
+      ).toContain('/oauth2redirect');
 
       const cargoToml = fs.readFileSync(
         path.join(rootDir, 'src-tauri/Cargo.toml'),
@@ -1175,7 +1333,10 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       } = (await import(
         patcherModulePath
       )) as {
-        patchAndroidManifestContent: (xml: string) => string;
+        patchAndroidManifestContent: (
+          xml: string,
+          options?: { googleClientId?: string; appLinkHost?: string }
+        ) => string;
         patchMainActivityContent: (kt: string) => string;
         patchProguardRulesContent: (rules: string) => string;
       };
@@ -1198,7 +1359,9 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
     </application>
 </manifest>`;
 
-      const patchedOnce = patchAndroidManifestContent(sampleTauriManifest);
+      const patchedOnce = patchAndroidManifestContent(sampleTauriManifest, {
+        googleClientId: '1234567890-androidapp.apps.googleusercontent.com',
+      });
       expect(patchedOnce).toContain('READ_EXTERNAL_STORAGE');
       expect(patchedOnce).toContain('WRITE_EXTERNAL_STORAGE');
       expect(patchedOnce).not.toContain('MANAGE_EXTERNAL_STORAGE');
@@ -1209,9 +1372,16 @@ describe('Step 7: Unified StorageProvider, Built-in PKCE/DeepLink OAuth & Direct
       expect(patchedOnce).toContain('android:launchMode="singleTask"');
       expect(patchedOnce).toContain('android:scheme="scrivulysses"');
       expect(patchedOnce).toContain('android:pathPrefix="/callback"');
+      expect(patchedOnce).toContain('android:scheme="com.xl1004.xlbinder"');
+      expect(patchedOnce).toContain('android:pathPrefix="/oauth2redirect"');
+      expect(patchedOnce).toContain(
+        'android:scheme="com.googleusercontent.apps.1234567890-androidapp"'
+      );
 
       // Running a second time must be 100% idempotent
-      const patchedTwice = patchAndroidManifestContent(patchedOnce);
+      const patchedTwice = patchAndroidManifestContent(patchedOnce, {
+        googleClientId: '1234567890-androidapp.apps.googleusercontent.com',
+      });
       expect(patchedTwice).toBe(patchedOnce);
 
       // MainActivity.kt edge-to-edge WindowInsets (status bar + Galaxy 3-button nav bar + IME)
@@ -1242,6 +1412,8 @@ class MainActivity : TauriActivity() {
       expect(activityOnce).toContain(
         'webView.addJavascriptInterface(SystemBarBridge(), "__SCRIV_ANDROID_UI__")'
       );
+      expect(activityOnce).toContain('override fun onNewIntent(intent: Intent)');
+      expect(activityOnce).toContain('fun consumePendingOAuthRedirect(): String?');
       expect(patchMainActivityContent(activityOnce)).toBe(activityOnce);
 
       // ProGuard rules keep @JavascriptInterface methods under R8 release optimization

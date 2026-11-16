@@ -19,7 +19,6 @@ import {
   DriveFileMetadata,
   isRealGoogleClientIdConfigured,
   loadSavedGoogleClientId,
-  loadSavedGoogleClientSecret,
   saveGoogleOAuthCredentials,
 } from '../lib/drive';
 import {
@@ -117,7 +116,6 @@ export const DriveProjectExplorerModal: React.FC = () => {
   const [isPickingLocal, setIsPickingLocal] = useState(false);
   const [showAuthKeySetup, setShowAuthKeySetup] = useState(false);
   const [authClientIdDraft, setAuthClientIdDraft] = useState('');
-  const [authClientSecretDraft, setAuthClientSecretDraft] = useState('');
   const [showDropboxKeySetup, setShowDropboxKeySetup] = useState(false);
   const [dropboxAppKeyDraft, setDropboxAppKeyDraft] = useState('');
 
@@ -281,7 +279,6 @@ export const DriveProjectExplorerModal: React.FC = () => {
       ? loadSavedGoogleClientId()
       : '';
     setAuthClientIdDraft(currentId);
-    setAuthClientSecretDraft(loadSavedGoogleClientSecret());
     setShowAuthKeySetup(true);
   };
 
@@ -305,14 +302,13 @@ export const DriveProjectExplorerModal: React.FC = () => {
     e.preventDefault();
     setActionError(null);
     const trimmedId = authClientIdDraft.trim();
-    const trimmedSecret = authClientSecretDraft.trim();
     if (!trimmedId) {
       setActionError(t.explorer.enterClientIdError);
       return;
     }
     saveGoogleOAuthCredentials({
       clientId: trimmedId,
-      clientSecret: trimmedSecret,
+      clientSecret: '',
     });
     setOAuthClientId(trimmedId);
     setShowAuthKeySetup(false);
@@ -758,16 +754,6 @@ export const DriveProjectExplorerModal: React.FC = () => {
                         onChange={(e) => setAuthClientIdDraft(e.target.value)}
                         placeholder={t.explorer.clientIdPlaceholder}
                         aria-label={t.explorer.clientIdAria}
-                        className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
-                      />
-                      <input
-                        type="password"
-                        value={authClientSecretDraft}
-                        onChange={(e) =>
-                          setAuthClientSecretDraft(e.target.value)
-                        }
-                        placeholder={t.explorer.clientSecretPlaceholder}
-                        aria-label={t.explorer.clientSecretAria}
                         className="select-text min-h-[40px] w-full rounded-lg bg-[var(--surface-editor)] px-3 text-[11px] text-[var(--text-primary)] outline-none ring-1 ring-[var(--divider)] focus:ring-[var(--accent)]"
                       />
                       <div className="flex gap-2 pt-0.5">

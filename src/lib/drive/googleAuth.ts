@@ -32,6 +32,8 @@ export const DEFAULT_BUILTIN_GOOGLE_CLIENT_ID =
   'binderxl-production-pkce-client.apps.googleusercontent.com';
 export const DEFAULT_GOOGLE_DEEPLINK_REDIRECT_URI =
   'scrivulysses://oauth/callback';
+export const ANDROID_PACKAGE_OAUTH_REDIRECT_URI =
+  'com.xl1004.xlbinder:/oauth2redirect';
 
 export interface BuiltInGoogleOAuthConfig {
   clientId: string;
@@ -79,6 +81,39 @@ let silentRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let lastConsumedAuthCode: string | null = null;
 let inFlightAuthCodePromise: Promise<GoogleAuthSession | null> | null = null;
 let inFlightAuthCode: string | null = null;
+
+/**
+ * Detects whether the app is currently running inside the Android native WebView.
+ */
+export function isAndroidNativeRuntime(): boolean {
+  if (typeof window !== 'undefined' && '__SCRIV_ANDROID_UI__' in window) {
+    return true;
+  }
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.userAgent === 'string' &&
+    /\bAndroid\b/i.test(navigator.userAgent)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Checks whether a redirect URI is a Google Android/iOS public custom URI scheme
+ * (single-slash reverse-DNS scheme such as `com.xl1004.xlbinder:/oauth2redirect`
+ * or `com.googleusercontent.apps.<prefix>:/oauth2redirect`), which MUST NOT send `client_secret`.
+ */
+export function isAndroidPublicCustomSchemeRedirectUri(
+  redirectUri: string
+): boolean {
+  const trimmed = redirectUri.trim();
+  return (
+    trimmed.startsWith('com.xl1004.xlbinder:/') ||
+    trimmed.startsWith('com.googleusercontent.apps.') ||
+    /^[a-z0-9-]+(?:\.[a-z0-9-]+)+:\/(?!\/)/i.test(trimmed)
+  );
+}
 
 /**
  * Resolves the optimal `fetch` implementation:
@@ -168,36 +203,59 @@ export function setConfiguredGoogleDriveScopeMode(
 
 /**
  * Reads Google OAuth 2.0 PKCE public client configuration.
- * Security policy: NEVER reads `VITE_GOOGLE_CLIENT_SECRET` from frontend build env variables
- * so client secrets can never be bundled into `dist/` or Android APK assets.
- * Runtime-supplied secrets (when using a Desktop OAuth client) are stored exclusively in the AES-256-GCM vault.
+ * - Security policy: NEVER reads `VITE_GOOGLE_CLIENT_SECRET` from frontend build env variables
+ *   so client secrets can never be bundled into `dist/` or Android APK assets.
+ * - On Android (`isAndroid === true`), uses `VITE_GOOGLE_ANDROID_CLIENT_ID` (falling back to `VITE_GOOGLE_CLIENT_ID`)
+ *   with Google's official single-slash package custom URI scheme (`com.xl1004.xlbinder:/oauth2redirect`)
+ *   and zero `clientSecret` (100% public PKCE client).
  */
 export function getBuiltInGoogleOAuthConfig(
-  envOverride?: Record<string, string>
+  envOverride?: Record<string, string>,
+  options?: { isAndroid?: boolean }
 ): BuiltInGoogleOAuthConfig {
   const env =
     envOverride ??
     ((import.meta as unknown as { env?: Record<string, string> }).env ?? {});
+  const isAndroid = options?.isAndroid ?? isAndroidNativeRuntime();
 
   const storedClientId = (
     readPublicStorage(GOOGLE_CLIENT_ID_STORAGE_KEY) || ''
   ).trim();
-  const envClientId = (
-    env.VITE_GOOGLE_CLIENT_ID || DEFAULT_BUILTIN_GOOGLE_CLIENT_ID
-  ).trim();
+  const envAndroidClientId = (env.VITE_GOOGLE_ANDROID_CLIENT_ID || '').trim();
+  const envDefaultClientId = (env.VITE_GOOGLE_CLIENT_ID || '').trim();
+  const preferredEnvClientId = isAndroid
+    ? envAndroidClientId || envDefaultClientId || DEFAULT_BUILTIN_GOOGLE_CLIENT_ID
+    : envDefaultClientId || envAndroidClientId || DEFAULT_BUILTIN_GOOGLE_CLIENT_ID;
+
   const clientId =
     storedClientId && storedClientId !== DEFAULT_BUILTIN_GOOGLE_CLIENT_ID
       ? storedClientId
-      : envClientId;
+      : preferredEnvClientId;
 
   const storedSecret = (
     readVaultSecretSync(VAULT_KEYS.GOOGLE_CLIENT_SECRET) || ''
   ).trim();
-  const clientSecret = storedSecret.length > 0 ? storedSecret : undefined;
+  const clientSecret =
+    !isAndroid && storedSecret.length > 0 ? storedSecret : undefined;
 
-  const nativeRedirectUri = (
-    env.VITE_GOOGLE_OAUTH_REDIRECT_URI || DEFAULT_GOOGLE_DEEPLINK_REDIRECT_URI
-  ).trim();
+  let nativeRedirectUri: string;
+  if (isAndroid) {
+    const candidateAndroidRedirect = (
+      env.VITE_GOOGLE_ANDROID_REDIRECT_URI ||
+      env.VITE_GOOGLE_OAUTH_REDIRECT_URI ||
+      ''
+    ).trim();
+    nativeRedirectUri = isAndroidPublicCustomSchemeRedirectUri(
+      candidateAndroidRedirect
+    )
+      ? candidateAndroidRedirect
+      : ANDROID_PACKAGE_OAUTH_REDIRECT_URI;
+  } else {
+    nativeRedirectUri = (
+      env.VITE_GOOGLE_OAUTH_REDIRECT_URI || DEFAULT_GOOGLE_DEEPLINK_REDIRECT_URI
+    ).trim();
+  }
+
   const defaultWebOrigin =
     typeof window !== 'undefined' && window.location?.origin
       ? `${window.location.origin}/`
@@ -499,35 +557,42 @@ async function openSystemAuthBrowser(authUrl: string): Promise<void> {
 
 /**
  * Launches the one-click `[Google 계정으로 계속하기]` OAuth 2.0 + PKCE flow.
+ * - On Android: uses Google's official Android Public OAuth custom URI scheme (`com.xl1004.xlbinder:/oauth2redirect`)
+ *   without starting a `127.0.0.1` loopback listener and without requiring any `client_secret`.
+ * - On Desktop (Windows/macOS/Linux): binds the ephemeral Rust loopback listener (`http://127.0.0.1:<port>`).
  */
 export async function launchOneClickGoogleOAuthPkce(options?: {
   openExternalUrl?: (url: string) => Promise<void>;
   isNativeRuntime?: boolean;
+  isAndroidRuntime?: boolean;
 }): Promise<{
   authUrl: string;
   state: string;
   codeVerifier: string;
   redirectUri: string;
 }> {
-  const config = getBuiltInGoogleOAuthConfig();
+  const isAndroid = options?.isAndroidRuntime ?? isAndroidNativeRuntime();
+  const config = getBuiltInGoogleOAuthConfig(undefined, { isAndroid });
 
   if (
     !options?.openExternalUrl &&
     !isRealGoogleClientIdConfigured(config.clientId)
   ) {
     throw new Error(
-      'Google Cloud OAuth 인증 키가 아직 등록되지 않았습니다. 앱 내 설정에서 클라이언트 ID를 등록해 주세요.'
+      'Google Cloud OAuth 클라이언트 ID가 아직 등록되지 않았습니다. 앱 내 설정에서 공개 클라이언트 ID를 등록해 주세요.'
     );
   }
 
   const hasTauriInternals =
     typeof window !== 'undefined' &&
     ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
-  const isTauri = options?.isNativeRuntime ?? hasTauriInternals;
+  const isTauri = options?.isNativeRuntime ?? (hasTauriInternals || isAndroid);
 
   let redirectUri = isTauri ? config.nativeRedirectUri : config.webRedirectUri;
 
-  if (hasTauriInternals && !options?.openExternalUrl) {
+  // Desktop-only loopback listener (`http://127.0.0.1:<port>`).
+  // Android MUST NOT use `127.0.0.1` loopback (deprecated on mobile and forces Desktop Client Secret requirement).
+  if (!isAndroid && hasTauriInternals && !options?.openExternalUrl) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       const loopbackUrl = await invoke<string>('start_oauth_loopback_listener');
@@ -587,7 +652,8 @@ export function isGoogleOAuthCallbackUrl(callbackUrl: string): boolean {
 }
 
 /**
- * Handles an incoming custom Deep Link (`scrivulysses://oauth/callback?code=...`)
+ * Handles an incoming custom Deep Link (`com.xl1004.xlbinder:/oauth2redirect?code=...`,
+ * `com.googleusercontent.apps.*:/oauth2redirect?code=...`, `scrivulysses://oauth/callback?code=...`)
  * or loopback callback URL (`http://127.0.0.1:<port>/?code=...`), enforces fail-closed CSRF `state`
  * validation, exchanges the Authorization Code + PKCE `code_verifier`, and persists the encrypted session.
  */
@@ -605,10 +671,18 @@ export async function completeGoogleOAuthCallbackUrl(
 
   const errorParam = parsed.searchParams.get('error');
   if (errorParam) {
-    const desc = parsed.searchParams.get('error_description');
+    const desc = parsed.searchParams.get('error_description') || '';
     writeEphemeralOAuthValue(PKCE_STATE_KEY, null);
     writeEphemeralOAuthValue(PKCE_VERIFIER_KEY, null);
     writeEphemeralOAuthValue(PKCE_REDIRECT_URI_KEY, null);
+    if (
+      /custom\s*(uri\s*)?scheme/i.test(desc) ||
+      /custom\s*(uri\s*)?scheme/i.test(errorParam)
+    ) {
+      throw new Error(
+        'Google Cloud Console의 Android OAuth 클라이언트 설정 하단 [고급 설정(Advanced settings)]에서 [커스텀 URI 스킴 사용 설정(Enable custom URI scheme)]을 체크한 뒤 저장해 주세요.'
+      );
+    }
     throw new Error(
       `Google OAuth 승인이 거부되었습니다: ${sanitizeUpstreamErrorReason(
         desc || errorParam
@@ -621,7 +695,7 @@ export async function completeGoogleOAuthCallbackUrl(
     return null;
   }
 
-  // Deduplicate if both loopback event and Android deep-link bounce deliver the same auth code
+  // Deduplicate if both deep-link plugin and Android bridge deliver the same auth code
   if (lastConsumedAuthCode === code) {
     return loadGoogleAuthSession();
   }
@@ -654,14 +728,19 @@ export async function completeGoogleOAuthCallbackUrl(
     );
   }
 
-  const config = getBuiltInGoogleOAuthConfig();
+  const isAndroidCallback = isAndroidPublicCustomSchemeRedirectUri(callbackUrl);
+  const config = getBuiltInGoogleOAuthConfig(undefined, {
+    isAndroid: isAndroidCallback || isAndroidNativeRuntime(),
+  });
   const redirectUri =
     readEphemeralOAuthValue(PKCE_REDIRECT_URI_KEY) ||
-    (callbackUrl.startsWith('scrivulysses://')
-      ? config.nativeRedirectUri
-      : callbackUrl.startsWith('http://127.0.0.1:')
-        ? `${parsed.protocol}//${parsed.host}`
-        : config.webRedirectUri);
+    (isAndroidCallback
+      ? `${parsed.protocol}${parsed.pathname}`
+      : callbackUrl.startsWith('scrivulysses://')
+        ? config.nativeRedirectUri
+        : callbackUrl.startsWith('http://127.0.0.1:')
+          ? `${parsed.protocol}//${parsed.host}`
+          : config.webRedirectUri);
 
   inFlightAuthCode = code;
   inFlightAuthCodePromise = (async () => {
@@ -670,7 +749,7 @@ export async function completeGoogleOAuthCallbackUrl(
         {
           code,
           clientId: config.clientId,
-          clientSecret: config.clientSecret,
+          clientSecret: isAndroidCallback ? undefined : config.clientSecret,
           redirectUri,
           codeVerifier: storedVerifier,
         },
@@ -694,6 +773,8 @@ export async function completeGoogleOAuthCallbackUrl(
 
 /**
  * Exchanges an OAuth 2.0 authorization code for an access_token + refresh_token.
+ * On Android public custom URI scheme redirects (`com.xl1004.xlbinder:/oauth2redirect`),
+ * omits `client_secret` completely (pure OAuth 2.0 Public Client + PKCE `code_verifier`).
  */
 export async function exchangeAuthorizationCodeForTokens(
   params: {
@@ -708,8 +789,12 @@ export async function exchangeAuthorizationCodeForTokens(
   const effectiveFetch = await resolvePlatformFetch(fetchImpl);
   const verifier =
     params.codeVerifier ?? readEphemeralOAuthValue(PKCE_VERIFIER_KEY) ?? '';
-  const effectiveSecret =
-    params.clientSecret ?? getBuiltInGoogleOAuthConfig().clientSecret;
+  const isPublicMobileFlow =
+    isAndroidPublicCustomSchemeRedirectUri(params.redirectUri) ||
+    isAndroidNativeRuntime();
+  const effectiveSecret = isPublicMobileFlow
+    ? undefined
+    : (params.clientSecret ?? getBuiltInGoogleOAuthConfig().clientSecret);
 
   const body = new URLSearchParams({
     code: params.code,
@@ -732,7 +817,7 @@ export async function exchangeAuthorizationCodeForTokens(
     const errText = await response.text();
     if (errText.includes('client_secret is missing')) {
       throw new Error(
-        '클라이언트 보안 비밀번호(Client Secret)가 누락되었습니다. 데스크톱 앱 유형의 OAuth 키는 앱 내 설정에서 보안 비밀번호를 함께 등록하거나 공개 PKCE 클라이언트(Android/iOS/Web)를 사용해 주세요.'
+        '현재 데스크톱/웹 유형의 Google OAuth 클라이언트 ID가 설정되어 보안 비밀번호(Client Secret)를 요구하고 있습니다. 보안 비밀번호 없이 로그인하려면 Google Cloud Console에서 [Android] 유형의 OAuth 2.0 클라이언트 ID(패키지 이름: com.xl1004.xlbinder, SHA-1 지문, 고급 설정 → 커스텀 URI 스킴 사용 설정 체크)를 발급해 적용해 주세요.'
       );
     }
     throw new Error(
@@ -772,15 +857,19 @@ export async function exchangeAuthorizationCodeForTokens(
 
 /**
  * Refreshes an expired or expiring access_token using the stored refresh_token.
+ * Android public OAuth clients refresh using `client_id` + `refresh_token` only (zero `client_secret`).
  */
 export async function refreshGoogleAccessToken(
   session: GoogleAuthSession,
   fetchImpl?: typeof fetch
 ): Promise<GoogleAuthSession> {
   const effectiveFetch = await resolvePlatformFetch(fetchImpl);
-  const builtIn = getBuiltInGoogleOAuthConfig();
+  const isAndroid = isAndroidNativeRuntime();
+  const builtIn = getBuiltInGoogleOAuthConfig(undefined, { isAndroid });
   const effectiveClientId = session.clientId || builtIn.clientId;
-  const effectiveSecret = session.clientSecret ?? builtIn.clientSecret;
+  const effectiveSecret = isAndroid
+    ? undefined
+    : (session.clientSecret ?? builtIn.clientSecret);
 
   if (!session.refreshToken || !effectiveClientId) {
     throw new Error(

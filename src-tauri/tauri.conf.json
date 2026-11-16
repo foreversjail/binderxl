@@ -35,6 +35,11 @@
           "host": "oauth",
           "pathPrefix": ["/callback"],
           "appLink": false
+        },
+        {
+          "scheme": ["com.xl1004.xlbinder"],
+          "pathPrefix": ["/oauth2redirect"],
+          "appLink": false
         }
       ]
     }

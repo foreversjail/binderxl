@@ -7,6 +7,7 @@ import { resolveFontFamilyCss } from '../lib/fonts';
 
 interface AndroidSystemBarBridge {
   setSystemBarStyle?: (colorHex: string, isDarkTheme: boolean) => void;
+  consumePendingOAuthRedirect?: () => string | null;
 }
 
 declare global {
